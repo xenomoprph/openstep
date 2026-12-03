@@ -12,7 +12,7 @@ public sealed class StepTitleGeneratorTests
     {
         var step = new RecordedStep { ElementName = "Save", ControlType = "Button", UsefulElementFound = true };
 
-        Assert.Equal("Click the 'Save' button", _generator.Generate(step));
+        Assert.Equal("点击“Save”按钮", _generator.Generate(step));
     }
 
     [Fact]
@@ -20,7 +20,7 @@ public sealed class StepTitleGeneratorTests
     {
         var step = new RecordedStep { ElementName = "File", ControlType = "MenuItem", UsefulElementFound = true };
 
-        Assert.Equal("Open the 'File' menu", _generator.Generate(step));
+        Assert.Equal("打开“File”菜单", _generator.Generate(step));
     }
 
     [Fact]
@@ -28,7 +28,7 @@ public sealed class StepTitleGeneratorTests
     {
         var step = new RecordedStep { ElementName = "Search", ControlType = "Edit", UsefulElementFound = true };
 
-        Assert.Equal("Click the 'Search' field", _generator.Generate(step));
+        Assert.Equal("点击“Search”输入框", _generator.Generate(step));
     }
 
     [Fact]
@@ -36,7 +36,7 @@ public sealed class StepTitleGeneratorTests
     {
         var step = new RecordedStep { WindowTitle = "Settings" };
 
-        Assert.Equal("Click in Settings", _generator.Generate(step));
+        Assert.Equal("点击“Settings”", _generator.Generate(step));
     }
 
     [Fact]
@@ -44,7 +44,7 @@ public sealed class StepTitleGeneratorTests
     {
         var step = new RecordedStep { ClickX = 10, ClickY = 20 };
 
-        Assert.Equal("Click at screen position (10, 20)", _generator.Generate(step));
+        Assert.Equal("点击屏幕位置（10，20）", _generator.Generate(step));
     }
 
     [Fact]
@@ -60,8 +60,8 @@ public sealed class StepTitleGeneratorTests
 
         var result = _generator.GenerateWithReason(step);
 
-        Assert.Equal("Click in config.toml - Notepad", result.Title);
-        Assert.Equal("window title fallback", result.Reason);
+        Assert.Equal("点击“config.toml - Notepad”", result.Title);
+        Assert.Equal("窗口标题兜底", result.Reason);
     }
 
     [Fact]
@@ -69,7 +69,7 @@ public sealed class StepTitleGeneratorTests
     {
         var step = new RecordedStep { ProcessName = "Notepad", ClickX = 10, ClickY = 20 };
 
-        Assert.Equal("Click in Notepad", _generator.Generate(step));
+        Assert.Equal("点击 Notepad", _generator.Generate(step));
     }
 
     [Fact]
@@ -83,7 +83,7 @@ public sealed class StepTitleGeneratorTests
             KeyCount = 12
         };
 
-        Assert.Equal("Type into the 'Search' field", _generator.Generate(step));
+        Assert.Equal("在“Search”输入框中输入", _generator.Generate(step));
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public sealed class StepTitleGeneratorTests
             KeyCount = 30
         };
 
-        Assert.Equal("Enter text in config.toml - Notepad", _generator.Generate(step));
+        Assert.Equal("在“config.toml - Notepad”中输入文本", _generator.Generate(step));
     }
 
     [Fact]
@@ -111,7 +111,7 @@ public sealed class StepTitleGeneratorTests
             KeyCount = 1
         };
 
-        Assert.Equal("Press Ctrl+S", _generator.Generate(step));
+        Assert.Equal("按下 Ctrl+S", _generator.Generate(step));
     }
 
     [Fact]
@@ -125,7 +125,7 @@ public sealed class StepTitleGeneratorTests
             KeyCount = 1
         };
 
-        Assert.Equal("Press Enter", _generator.Generate(step));
+        Assert.Equal("按下 Enter", _generator.Generate(step));
     }
 
     [Fact]
@@ -141,8 +141,8 @@ public sealed class StepTitleGeneratorTests
 
         var result = _generator.GenerateWithReason(step);
 
-        Assert.Equal("Enter hidden text", result.Title);
-        Assert.Equal("sensitive text entry", result.Reason);
+        Assert.Equal("输入了隐藏内容", result.Title);
+        Assert.Equal("敏感文本输入", result.Reason);
     }
 
     [Fact]
@@ -156,7 +156,7 @@ public sealed class StepTitleGeneratorTests
             UsefulElementFound = true
         };
 
-        Assert.Equal("Right-click the 'Save' button", _generator.Generate(step));
+        Assert.Equal("右键单击“Save”按钮", _generator.Generate(step));
     }
 
     [Fact]
@@ -170,7 +170,7 @@ public sealed class StepTitleGeneratorTests
             UsefulElementFound = true
         };
 
-        Assert.Equal("Double-click the 'Report.docx' item", _generator.Generate(step));
+        Assert.Equal("双击“Report.docx”", _generator.Generate(step));
     }
 
     [Fact]
@@ -178,7 +178,7 @@ public sealed class StepTitleGeneratorTests
     {
         var step = new RecordedStep { ActionType = StepActionType.RightClick, WindowTitle = "File Explorer" };
 
-        Assert.Equal("Right-click in File Explorer", _generator.Generate(step));
+        Assert.Equal("右键单击“File Explorer”", _generator.Generate(step));
     }
 
     [Fact]
@@ -186,7 +186,7 @@ public sealed class StepTitleGeneratorTests
     {
         var step = new RecordedStep { ActionType = StepActionType.DoubleClick, WindowTitle = "File Explorer" };
 
-        Assert.Equal("Double-click in File Explorer", _generator.Generate(step));
+        Assert.Equal("双击“File Explorer”", _generator.Generate(step));
     }
 
     [Fact]
@@ -199,6 +199,6 @@ public sealed class StepTitleGeneratorTests
             UsefulElementFound = true
         };
 
-        Assert.Equal("Click the \"Owner's Manual\" button", _generator.Generate(step));
+        Assert.Equal("点击“Owner's Manual”按钮", _generator.Generate(step));
     }
 }

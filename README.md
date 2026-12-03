@@ -1,3 +1,50 @@
+# OpenSteps 中文版
+
+> 本分支是基于上游 [ebanez8/openstep](https://github.com/ebanez8/openstep) 的中文改造版，版本 1.0.0-zh。
+
+## 中文版改了什么
+
+1. **全中文界面**：窗口按钮、提示、错误弹窗、托盘状态、自动生成的步骤标题、导出的文档标题与落款，全部汉化并按中文语序重写（例如“点击“保存”按钮”“在“搜索”输入框中输入”“按下 Ctrl+S”）。
+2. **可自定义全局快捷键**：默认 F9，按一下开始录制、再按一下停止；窗口隐藏后依然有效。点工具栏上显示当前键（如 F9）的按钮，再按下想用的键即可修改，支持 F1-F12 或 Ctrl/Alt/Shift + 字母。设置保存在 `%LOCALAPPDATA%/OpenSteps/settings.json`。
+3. **术语自然化**：“导出指南”改为“生成文档”，默认标题为“操作记录 12月3日 13：26”。时间用中文全角冒号，保证界面与导出文件名一致。
+
+## 使用
+
+下载 Releases 里的 `步骤记录器-中文版.exe`（单文件自包含，无需预装 .NET），双击运行后屏幕底部出现悬浮工具栏：
+- 最左侧横线＝拖拽柄（用于移动工具栏，**不是菜单**）
+- 截图模式下拉 → 开始 / 暂停 / 停止 → 测试截图 → 已保存的指南 → 快捷键按钮 → 关闭
+
+未做数字签名，Windows SmartScreen 首次启动可能提示，属正常现象。
+
+## 构建与测试
+
+```bash
+dotnet build OpenSteps.sln -c Release
+dotnet test OpenSteps.sln -c Release
+dotnet publish src/OpenSteps.App/OpenSteps.App.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./publish-single
+```
+
+需要 .NET 8 SDK。测试基线：71/71 通过。
+
+## 项目文档
+
+- [上手指南](上手指南.md) — 环境、构建、运行、常见坑
+- [项目状态快照](项目状态快照.md) — 版本、进度、风险
+- [需求与规划](需求与规划.md) — 功能清单与变更
+- [技术规格与规范](技术规格与规范.md) — 架构、硬规则、永久坑
+- [决策记录](决策记录.md) — 决策与理由
+- [历史对话](历史对话.md) — 时间线流水
+
+## 已知限制
+
+- 快捷键只接受 F1-F12 或 Ctrl/Alt/Shift + 字母，避免日常打字误触。
+- 这是 fork 改造，上游更新不会自动合并。
+- 改造前录制的旧会话标题保持原样，不影响使用。
+
+---
+
+## 以下为上游原版说明（英文）
+
 # OpenSteps
 
 > [!WARNING]

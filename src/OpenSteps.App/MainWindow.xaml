@@ -4,7 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
-        Title="OpenSteps" Height="76" Width="780" MinHeight="76" MinWidth="780"
+        Title="步骤记录器" Height="76" Width="900" MinHeight="76" MinWidth="900"
         WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
         Background="Transparent" Topmost="True">
     <Window.Resources>
@@ -134,11 +134,11 @@
 
                 <!--  Brand + drag handle  -->
                 <Button Content="&#xE700;"
-                        ToolTip="Drag to move"
+                        ToolTip="拖动以移动"
                         PreviewMouseLeftButtonDown="MoveControl_MouseLeftButtonDown"
                         Style="{StaticResource PillIconButton}"
                         Cursor="SizeAll" />
-                <TextBlock Text="OpenSteps"
+                <TextBlock Text="步骤记录器"
                            Foreground="{StaticResource TextPrimaryBrush}"
                            FontWeight="SemiBold"
                            FontSize="13.5"
@@ -147,52 +147,60 @@
 
                 <Rectangle Style="{StaticResource Divider}" Margin="14,0,12,0" />
 
-                <!--  Capture mode  -->
-                <TextBlock Text="Capture"
+                <!--  截图模式  -->
+                <TextBlock Text="截图"
                            Foreground="{StaticResource TextMutedBrush}"
                            FontSize="12"
                            VerticalAlignment="Center"
                            Margin="0,0,8,0" />
-                <ComboBox ItemsSource="{Binding ScreenshotModeOptions}"
-                          DisplayMemberPath="DisplayName"
-                          SelectedValuePath="Mode"
-                          SelectedValue="{Binding ScreenshotMode, Mode=TwoWay}"
+                <ComboBox x:Name="ScreenshotModeCombo"
                           Width="158"
                           Style="{StaticResource PillComboBox}"
-                          ToolTip="Full desktop captures all visible monitors. Active window only captures the foreground window when possible and falls back to full desktop if needed." />
+                          SelectionChanged="ScreenshotModeCombo_SelectionChanged"
+                          ToolTip="全屏截图会捕获所有可见显示器；仅活动窗口会尽量只截当前窗口，失败时自动退回全屏。">
+                    <ComboBoxItem Content="整个屏幕" Tag="FullDesktop" IsSelected="True" />
+                    <ComboBoxItem Content="仅活动窗口" Tag="ActiveWindow" />
+                </ComboBox>
 
                 <Rectangle Style="{StaticResource Divider}" />
 
                 <!--  Record / Pause / Stop / Test  -->
                 <Button x:Name="StartRecordingButton"
                         Content="&#xE7C8;"
-                        ToolTip="Start recording"
+                        ToolTip="开始录制"
                         Click="StartRecording_Click"
                         Style="{StaticResource PrimaryPillIconButton}" />
                 <Button x:Name="PauseRecordingButton"
                         Content="&#xE769;"
-                        ToolTip="Pause recording"
+                        ToolTip="暂停录制"
                         Click="PauseRecording_Click"
                         Style="{StaticResource PrimaryPillIconButton}"
                         Margin="8,0,0,0"
                         Visibility="Collapsed" />
                 <Button x:Name="StopRecordingButton"
                         Content="&#xE71A;"
-                        ToolTip="Stop recording"
+                        ToolTip="停止录制"
                         Click="StopRecording_Click"
                         Style="{StaticResource DangerPillIconButton}"
                         Margin="8,0,0,0"
                         Visibility="Collapsed" />
                 <Button Content="&#xE722;"
-                        ToolTip="Capture test step"
+                        ToolTip="截取一个测试步骤"
                         Click="CaptureTestStep_Click"
                         Style="{StaticResource PillIconButton}"
                         Margin="8,0,0,0" />
                 <Button Content="&#xE8B7;"
-                        ToolTip="Saved guides"
+                        ToolTip="已保存的指南"
                         Click="OpenPreviousSession_Click"
                         Style="{StaticResource PillIconButton}"
                         Margin="2,0,0,0" />
+                <Button x:Name="HotkeyButton"
+                        ToolTip="点击后按 F1-F12 功能键，或 Ctrl/Alt/Shift 加一个字母"
+                        Click="HotkeyButton_Click"
+                        Style="{StaticResource PillIconButton}"
+                        FontSize="11"
+                        Margin="2,0,0,0"
+                        Content="F9" />
 
                 <!--  Status  -->
                 <StackPanel x:Name="StatusPanel"
@@ -228,7 +236,7 @@
                 <Rectangle Style="{StaticResource Divider}" Margin="4,0,8,0" />
 
                 <Button Content="&#xE711;"
-                        ToolTip="Close"
+                        ToolTip="关闭"
                         Click="Close_Click"
                         Style="{StaticResource PillIconButton}" />
             </StackPanel>

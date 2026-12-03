@@ -133,7 +133,10 @@ public sealed class RecordedStep
 
     public string? ParentElementName { get; set; }
 
-    public string GeneratedTitle { get; set; } = "Click";
+    public string GeneratedTitle { get; set; } = "点击";
+
+    /// <summary>界面徽章上显示的中文动作名。</summary>
+    public string ActionLabel => OpenSteps.Core.Services.StepTitleGenerator.GetActionName(ActionType);
 
     public string? UserTitle { get; set; }
 

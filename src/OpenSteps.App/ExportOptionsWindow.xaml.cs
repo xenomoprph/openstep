@@ -27,7 +27,7 @@ public partial class ExportOptionsWindow : Window
 
         if (formats == 0)
         {
-            System.Windows.MessageBox.Show("Choose at least one export file type.", "OpenSteps", MessageBoxButton.OK, MessageBoxImage.Information);
+            System.Windows.MessageBox.Show("请至少选择一种导出格式。", "OpenSteps", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 

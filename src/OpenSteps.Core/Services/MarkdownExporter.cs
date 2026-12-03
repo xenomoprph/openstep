@@ -43,7 +43,7 @@ public sealed class MarkdownExporter
             safe = safe[..80].Trim();
         }
 
-        return string.IsNullOrWhiteSpace(safe) ? "OpenSteps Guide" : safe;
+        return string.IsNullOrWhiteSpace(safe) ? "未命名文档" : safe;
     }
 
     public async Task<ExportResult> ExportAsync(RecordingSession session, string parentFolder, CancellationToken cancellationToken = default)
@@ -72,7 +72,7 @@ public sealed class MarkdownExporter
 
             if (!File.Exists(screenshotPath))
             {
-                warnings.Add($"Step {i + 1} screenshot was missing and was skipped.");
+                warnings.Add($"第 {i + 1} 步的截图缺失，已跳过。");
                 continue;
             }
 
@@ -137,19 +137,19 @@ public sealed class MarkdownExporter
         html.AppendLine("</style>");
         html.AppendLine("</head>");
         html.AppendLine("<body><main>");
-        html.AppendLine($"<h1>{Encode(string.IsNullOrWhiteSpace(session.Title) ? "Untitled OpenSteps Guide" : session.Title.Trim())}</h1>");
+        html.AppendLine($"<h1>{Encode(string.IsNullOrWhiteSpace(session.Title) ? "未命名文档" : session.Title.Trim())}</h1>");
         html.AppendLine("<p>Created with OpenSteps.</p>");
 
         for (var i = 0; i < session.Steps.Count; i++)
         {
             var step = session.Steps[i];
             var number = i + 1;
-            var title = string.IsNullOrWhiteSpace(step.DisplayTitle) ? $"Step {number}" : step.DisplayTitle;
-            html.AppendLine($"<h2>Step {number}: {Encode(title)}</h2>");
+            var title = string.IsNullOrWhiteSpace(step.DisplayTitle) ? $"第 {number} 步" : step.DisplayTitle;
+            html.AppendLine($"<h2>第 {number} 步：{Encode(title)}</h2>");
             var screenshotPath = GetExportScreenshotPath(step);
             if (!string.IsNullOrWhiteSpace(screenshotPath) && File.Exists(screenshotPath))
             {
-                html.AppendLine($"<p><img src=\"images/step-{number:000}.png\" alt=\"Step {number}\"></p>");
+                html.AppendLine($"<p><img src=\"images/step-{number:000}.png\" alt=\"第 {number} 步\"></p>");
             }
 
             if (!string.IsNullOrWhiteSpace(step.UserDescription))

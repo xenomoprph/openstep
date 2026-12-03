@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -40,6 +41,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private RecordingSession _session = new();
     private GlobalMouseHook? _mouseHook;
     private GlobalKeyboardHook? _keyboardHook;
+    private HotkeyHook? _hotkeyHook;
+    private bool _capturingHotkey;
     private RecordedStep? _pendingTypingStep;
     private RecordedStep? _screenshotCaptureTargetStep;
     private SessionEditorWindow? _editorWindow;
@@ -63,6 +66,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             PositionControllerBottomCenter();
             await LoadSettingsAsync();
+            StartHotkeyHook();
         };
         _typingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
         _typingTimer.Tick += async (_, _) => await FinalizePendingTypingAsync();
@@ -79,8 +83,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     public ScreenshotModeOption[] ScreenshotModeOptions { get; } =
     [
-        new("Full Desktop", ScreenshotMode.FullDesktop),
-        new("Active Window", ScreenshotMode.ActiveWindow)
+        new("整个屏幕", ScreenshotMode.FullDesktop),
+        new("仅活动窗口", ScreenshotMode.ActiveWindow)
     ];
 
     public ScreenshotMode ScreenshotMode
@@ -108,7 +112,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     public string ScreenshotModeDisplayText => ScreenshotModeLabels.GetDisplayText(ScreenshotMode);
 
-    public string CaptureModeLabel => $"Capturing: {ScreenshotModeDisplayText}";
+    public string CaptureModeLabel => $"正在截图：{ScreenshotModeDisplayText}";
 
     internal string SessionsRootDirectory => _sessionStore.RootDirectory;
 
@@ -119,6 +123,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             _settings = await _settingsService.LoadAsync();
             ScreenshotMode = _settings.ScreenshotMode;
+            if (_hotkeyHook is not null)
+            {
+                _hotkeyHook.Hotkey = _settings.Hotkey;
+            }
+            HotkeyButton.Content = _settings.Hotkey;
+            SyncScreenshotModeCombo();
         }
         finally
         {
@@ -157,6 +167,147 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void Close_Click(object sender, RoutedEventArgs e)
     {
         Close();
+    }
+
+    /// <summary>让下拉框显示与当前设置一致。</summary>
+    private void SyncScreenshotModeCombo()
+    {
+        if (ScreenshotModeCombo is null)
+        {
+            return;
+        }
+        var tag = ScreenshotMode == ScreenshotMode.ActiveWindow ? "ActiveWindow" : "FullDesktop";
+        foreach (var item in ScreenshotModeCombo.Items.OfType<ComboBoxItem>())
+        {
+            if (string.Equals(item.Tag as string, tag, StringComparison.Ordinal))
+            {
+                ScreenshotModeCombo.SelectedItem = item;
+                break;
+            }
+        }
+    }
+
+    private void ScreenshotModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (e.AddedItems.Count == 0 || e.AddedItems[0] is not ComboBoxItem item)
+        {
+            return;
+        }
+        var mode = string.Equals(item.Tag as string, "ActiveWindow", StringComparison.Ordinal)
+            ? ScreenshotMode.ActiveWindow
+            : ScreenshotMode.FullDesktop;
+        if (mode != ScreenshotMode)
+        {
+            ScreenshotMode = mode;
+        }
+    }
+
+    /// <summary>启动常驻快捷键监听。未录制时也能触发，窗口隐藏后依然有效。</summary>
+    private void StartHotkeyHook()
+    {
+        if (_hotkeyHook is not null)
+        {
+            return;
+        }
+
+        _hotkeyHook = new HotkeyHook
+        {
+            Hotkey = _settings.Hotkey
+        };
+        _hotkeyHook.HotkeyPressed += HotkeyHook_HotkeyPressed;
+        try
+        {
+            _hotkeyHook.Start();
+        }
+        catch
+        {
+            // 监听装不上时保持按钮可用，不影响鼠标点击录制。
+            _hotkeyHook.Dispose();
+            _hotkeyHook = null;
+        }
+    }
+
+    /// <summary>快捷键按下：一个键切换开始/停止。捕获设置中不触发。</summary>
+    private void HotkeyHook_HotkeyPressed(object? sender, string combo)
+    {
+        if (_capturingHotkey)
+        {
+            return;
+        }
+
+        // 用 InvokeAsync 调度到界面线程，避免 async void  lambda 的异常逃逸，
+        // 也避免同步 Invoke 在界面线程忙时阻塞钩子回调。
+        _ = Dispatcher.InvokeAsync(async () =>
+        {
+            if (_isRecording)
+            {
+                await StopRecordingAsync();
+            }
+            else
+            {
+                await StartRecordingAsync();
+            }
+        });
+    }
+
+    /// <summary>点快捷键按钮后进入等待按键状态，下一次按键即为新快捷键。</summary>
+    private async void HotkeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_capturingHotkey)
+        {
+            return;
+        }
+
+        _capturingHotkey = true;
+        HotkeyButton.Content = "请按键…";
+        HotkeyButton.ToolTip = "现在按 F1-F12，或按住 Ctrl/Alt/Shift 再按一个字母";
+
+        var captured = await WaitForNextHotkeyAsync();
+        _capturingHotkey = false;
+
+        if (!string.IsNullOrWhiteSpace(captured))
+        {
+            _settings.Hotkey = captured;
+            if (_hotkeyHook is not null)
+            {
+                _hotkeyHook.Hotkey = captured;
+            }
+            HotkeyButton.Content = captured;
+            await SaveSettingsAsync();
+        }
+        else
+        {
+            HotkeyButton.Content = _settings.Hotkey;
+        }
+
+        HotkeyButton.ToolTip = "点击后按 F1-F12 功能键，或 Ctrl/Alt/Shift 加一个字母";
+    }
+
+    /// <summary>等待用户按下任意键，用短轮询读取修饰键，拼成组合键文本。</summary>
+    private Task<string> WaitForNextHotkeyAsync()
+    {
+        var completion = new TaskCompletionSource<string>();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        var started = DateTime.Now;
+
+        timer.Tick += (_, _) =>
+        {
+            if ((DateTime.Now - started).TotalSeconds > 5)
+            {
+                timer.Stop();
+                completion.TrySetResult(string.Empty);
+                return;
+            }
+
+            var combo = HotkeyHook.CapturePressedCombo();
+            if (!string.IsNullOrWhiteSpace(combo))
+            {
+                timer.Stop();
+                completion.TrySetResult(combo);
+            }
+        };
+        timer.Start();
+        return completion.Task;
     }
 
     private void PauseRecording_Click(object sender, RoutedEventArgs e)
@@ -214,7 +365,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             RefreshRecordingStatus();
             HideRecordingTray();
             Show();
-            WinForms.MessageBox.Show($"Recording could not start:\n{ex.Message}", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
+            WinForms.MessageBox.Show($"无法开始录制：\n{ex.Message}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
             return;
         }
 
@@ -322,7 +473,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             }
             catch (Exception ex)
             {
-                step.CaptureError = AppendError(step.CaptureError, $"Window metadata failed: {ex.Message}");
+                step.CaptureError = AppendError(step.CaptureError, $"窗口信息读取失败：{ex.Message}");
             }
 
             try
@@ -349,7 +500,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             }
             catch (Exception ex)
             {
-                step.CaptureError = AppendError(step.CaptureError, $"UI Automation failed: {ex.Message}");
+                step.CaptureError = AppendError(step.CaptureError, $"界面元素识别失败：{ex.Message}");
             }
 
             var title = _titleGenerator.GenerateWithReason(step);
@@ -366,7 +517,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             catch (Exception ex)
             {
                 step.ScreenshotCaptured = false;
-                step.CaptureError = AppendError(step.CaptureError, $"Screenshot failed: {ex.Message}");
+                step.CaptureError = AppendError(step.CaptureError, $"截图失败：{ex.Message}");
             }
 
             Steps.Add(step);
@@ -473,7 +624,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            step.CaptureError = AppendError(step.CaptureError, $"Focused UI Automation failed: {ex.Message}");
+            step.CaptureError = AppendError(step.CaptureError, $"Focused 界面元素识别失败：{ex.Message}");
         }
     }
 
@@ -520,7 +671,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            step.CaptureError = AppendError(step.CaptureError, $"Window metadata failed: {ex.Message}");
+            step.CaptureError = AppendError(step.CaptureError, $"窗口信息读取失败：{ex.Message}");
         }
 
         var title = _titleGenerator.GenerateWithReason(step);
@@ -563,7 +714,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         catch (Exception ex)
         {
             step.ScreenshotCaptured = false;
-            step.CaptureError = AppendError(step.CaptureError, $"Keyboard action screenshot failed: {ex.Message}");
+            step.CaptureError = AppendError(step.CaptureError, $"键盘操作截图失败：{ex.Message}");
         }
     }
 
@@ -608,7 +759,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         using var dialog = new WinForms.FolderBrowserDialog
         {
-            Description = "Choose where to create the exported guide folder",
+            Description = "选择生成文档的保存位置",
             UseDescriptionForTitle = true
         };
 
@@ -630,7 +781,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            WinForms.MessageBox.Show($"Export failed:\n{ex.Message}", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
+            WinForms.MessageBox.Show($"导出失败：\n{ex.Message}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
         }
     }
 
@@ -660,7 +811,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            WinForms.MessageBox.Show($"Could not open saved sessions:\n{ex.Message}", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
+            WinForms.MessageBox.Show($"无法打开已保存的录制：\n{ex.Message}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
         }
     }
 
@@ -674,7 +825,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         var session = await _sessionStore.LoadSessionAsync(sessionId);
         if (session is null)
         {
-            WinForms.MessageBox.Show("That saved session could not be opened. It may have been deleted or its session.json may be damaged.", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Warning);
+            WinForms.MessageBox.Show("无法打开该录制记录，可能已被删除或记录文件损坏。", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Warning);
             return;
         }
 
@@ -754,7 +905,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Choose replacement screenshot",
+            Title = "选择替换截图",
             Filter = "Image files (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp|All files (*.*)|*.*"
         };
 
@@ -770,7 +921,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            WinForms.MessageBox.Show($"Screenshot could not be imported:\n{ex.Message}", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
+            WinForms.MessageBox.Show($"截图导入失败：\n{ex.Message}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
         }
     }
 
@@ -785,14 +936,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             if (!System.Windows.Clipboard.ContainsImage())
             {
-                WinForms.MessageBox.Show("Clipboard does not contain an image.", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
+                WinForms.MessageBox.Show("剪贴板里没有图片。", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
                 return;
             }
 
             var image = System.Windows.Clipboard.GetImage();
             if (image is null)
             {
-                WinForms.MessageBox.Show("Clipboard does not contain an image.", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
+                WinForms.MessageBox.Show("剪贴板里没有图片。", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
                 return;
             }
 
@@ -801,7 +952,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            WinForms.MessageBox.Show($"Screenshot could not be pasted:\n{ex.Message}", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
+            WinForms.MessageBox.Show($"截图粘贴失败：\n{ex.Message}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
         }
     }
 
@@ -867,7 +1018,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         var preview = new Window
         {
-            Title = $"Step {step.Index} Screenshot",
+            Title = $"第 {step.Index} 步截图",
             Owner = _editorWindow,
             Width = Math.Min(1200, SystemParameters.WorkArea.Width * 0.9),
             Height = Math.Min(800, SystemParameters.WorkArea.Height * 0.9),
@@ -894,7 +1045,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             || string.IsNullOrWhiteSpace(step.ScreenshotPath)
             || !File.Exists(step.ScreenshotPath))
         {
-            WinForms.MessageBox.Show("No original screenshot is available for this step.", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
+            WinForms.MessageBox.Show("此步骤没有原始截图。", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
             return;
         }
 
@@ -940,7 +1091,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            WinForms.MessageBox.Show($"Screenshot could not be edited:\n{ex.Message}", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
+            WinForms.MessageBox.Show($"截图编辑失败：\n{ex.Message}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
         }
     }
 
@@ -973,7 +1124,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (string.IsNullOrWhiteSpace(step.EffectiveScreenshotPath)
             || !File.Exists(step.EffectiveScreenshotPath))
         {
-            WinForms.MessageBox.Show("No screenshot is available to crop for this step.", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
+            WinForms.MessageBox.Show("此步骤没有可裁剪的截图。", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
             return;
         }
 
@@ -994,7 +1145,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             var cropRect = cropWindow.CropRect;
             if (cropRect.Width <= 0 || cropRect.Height <= 0)
             {
-                WinForms.MessageBox.Show("The selected crop area was empty.", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
+                WinForms.MessageBox.Show("选中的裁剪区域是空的。", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
                 return;
             }
 
@@ -1021,7 +1172,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            WinForms.MessageBox.Show($"Screenshot could not be cropped:\n{ex.Message}", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
+            WinForms.MessageBox.Show($"截图裁剪失败：\n{ex.Message}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
         }
     }
 
@@ -1047,7 +1198,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             }
             catch (Exception ex)
             {
-                step.CaptureError = AppendError(step.CaptureError, $"Window metadata failed: {ex.Message}");
+                step.CaptureError = AppendError(step.CaptureError, $"窗口信息读取失败：{ex.Message}");
             }
 
             try
@@ -1074,13 +1225,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             }
             catch (Exception ex)
             {
-                step.CaptureError = AppendError(step.CaptureError, $"UI Automation failed: {ex.Message}");
+                step.CaptureError = AppendError(step.CaptureError, $"界面元素识别失败：{ex.Message}");
             }
 
             var title = _titleGenerator.GenerateWithReason(step);
             step.GeneratedTitle = title.Title;
             step.GeneratedTitleReason = title.Reason;
-            if (string.IsNullOrWhiteSpace(step.UserTitle) || step.UserTitle == "New step" || step.UserTitle == "Manual step")
+            if (string.IsNullOrWhiteSpace(step.UserTitle) || step.UserTitle == "新步骤" || step.UserTitle == "手动步骤")
             {
                 step.UserTitle = title.Title;
             }
@@ -1094,7 +1245,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         catch (Exception ex)
         {
             step.ScreenshotCaptured = false;
-            step.CaptureError = AppendError(step.CaptureError, $"Manual screenshot failed: {ex.Message}");
+            step.CaptureError = AppendError(step.CaptureError, $"手动截图失败：{ex.Message}");
         }
         finally
         {
@@ -1130,6 +1281,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private async void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
         StopHooks();
+        if (_hotkeyHook is not null)
+        {
+            _hotkeyHook.HotkeyPressed -= HotkeyHook_HotkeyPressed;
+            _hotkeyHook.Dispose();
+            _hotkeyHook = null;
+        }
         if (_trayIcon is not null)
         {
             _trayIcon.Visible = false;
@@ -1170,7 +1327,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _session = new RecordingSession
         {
             Id = sessionId,
-            Title = $"OpenSteps Guide {DateTimeOffset.Now:yyyy-MM-dd HH.mm}",
+            Title = $"操作记录 {DateTimeOffset.Now:M月d日 HH：mm}",
             SessionDirectory = sessionDirectory,
             OutputDirectory = sessionDirectory
         };
@@ -1318,7 +1475,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void UpdateSessionSummary()
     {
-        _editorWindow?.SetSummary($"{Steps.Count} captured step{(Steps.Count == 1 ? string.Empty : "s")} - Local session folder: {_session.OutputDirectory}");
+        _editorWindow?.SetSummary($"已捕获 {Steps.Count} 步 - 本地录制文件夹：{_session.OutputDirectory}");
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Steps)));
     }
 
@@ -1333,13 +1490,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         PauseRecordingButton.Visibility = _isRecording ? Visibility.Visible : Visibility.Collapsed;
         StopRecordingButton.Visibility = _isRecording ? Visibility.Visible : Visibility.Collapsed;
         PauseRecordingButton.Content = _isPaused ? "\uE768" : "\uE769";
-        PauseRecordingButton.ToolTip = _isPaused ? "Resume recording" : "Pause recording";
+        PauseRecordingButton.ToolTip = _isPaused ? "继续录制" : "暂停录制";
 
         if (_isRecording)
         {
             var elapsed = DateTimeOffset.Now - _recordingStartedAt;
-            var state = _isPaused ? "Paused" : "Recording";
-            var stepLabel = Steps.Count == 1 ? "step" : "steps";
+            var state = _isPaused ? "已暂停" : "录制中";
+            var stepLabel = "步";
             RecordingStatusText.Text = $"{state} - {ScreenshotModeDisplayText} - {elapsed:mm\\:ss} - {Steps.Count} {stepLabel}";
             RecordingDot.Visibility = _isPaused ? Visibility.Collapsed : Visibility.Visible;
             UpdateTrayStatus(state, elapsed, stepLabel);
@@ -1363,18 +1520,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             ShowImageMargin = false
         };
 
-        var stopItem = new WinForms.ToolStripMenuItem("Stop recording");
+        var stopItem = new WinForms.ToolStripMenuItem("停止录制");
         stopItem.Font = new System.Drawing.Font(stopItem.Font, System.Drawing.FontStyle.Bold);
         stopItem.Click += async (_, _) => await TrayStopRecordingAsync();
         menu.Items.Add(stopItem);
 
-        _trayPauseItem = new WinForms.ToolStripMenuItem("Pause recording");
+        _trayPauseItem = new WinForms.ToolStripMenuItem("暂停录制");
         _trayPauseItem.Click += (_, _) => TrayTogglePause();
         menu.Items.Add(_trayPauseItem);
 
         menu.Items.Add(new WinForms.ToolStripSeparator());
 
-        var showItem = new WinForms.ToolStripMenuItem("Show recorder");
+        var showItem = new WinForms.ToolStripMenuItem("显示录制器");
         showItem.Click += (_, _) => TrayShowRecorder();
         menu.Items.Add(showItem);
 
@@ -1400,12 +1557,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _trayIcon.Text = "OpenSteps — Recording";
         if (_trayPauseItem is not null)
         {
-            _trayPauseItem.Text = "Pause recording";
+            _trayPauseItem.Text = "暂停录制";
         }
 
         try
         {
-            _trayIcon.ShowBalloonTip(2200, "OpenSteps is recording", "Right-click the tray icon, or double-click it, to stop.", WinForms.ToolTipIcon.None);
+            _trayIcon.ShowBalloonTip(2200, "步骤记录器正在录制", "右键或双击托盘图标即可停止录制。", WinForms.ToolTipIcon.None);
         }
         catch
         {
@@ -1431,7 +1588,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         // NotifyIcon.Text is limited to 63 chars; keep it compact.
-        var text = $"OpenSteps · {state} {elapsed:mm\\:ss} · {Steps.Count} {stepLabel}";
+        var text = $"步骤记录器 · {state} {elapsed:mm\\:ss} · {Steps.Count} {stepLabel}";
         if (text.Length > 63)
         {
             text = text.Substring(0, 63);
@@ -1441,7 +1598,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         if (_trayPauseItem is not null)
         {
-            _trayPauseItem.Text = _isPaused ? "Resume recording" : "Pause recording";
+            _trayPauseItem.Text = _isPaused ? "继续录制" : "暂停录制";
         }
     }
 
@@ -1522,7 +1679,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         if (showMessage)
         {
-            WinForms.MessageBox.Show($"Saved session:\n{path}", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
+            WinForms.MessageBox.Show($"已保存的录制：\n{path}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
         }
     }
 

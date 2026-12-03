@@ -96,8 +96,8 @@ public partial class SessionPickerWindow : Window, INotifyPropertyChanged
         }
 
         var result = WinForms.MessageBox.Show(
-            $"Delete \"{summary.Title}\"?\n\nThis removes the saved session folder from this computer.",
-            "OpenSteps",
+            $"确定删除“{summary.Title}”吗？\n\n这会从本机删除已保存的录制文件夹，且无法恢复。",
+            "删除确认",
             WinForms.MessageBoxButtons.YesNo,
             WinForms.MessageBoxIcon.Warning);
         if (result != WinForms.DialogResult.Yes)

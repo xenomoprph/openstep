@@ -11,8 +11,8 @@ public sealed class StepEditorOperationsTests
         var step = StepEditorOperations.CreateManualStep();
 
         Assert.Equal(StepActionType.Manual, step.ActionType);
-        Assert.Equal("Manual step", step.GeneratedTitle);
-        Assert.Equal("New step", step.UserTitle);
+        Assert.Equal("手动步骤", step.GeneratedTitle);
+        Assert.Equal("新步骤", step.UserTitle);
         Assert.Null(step.ScreenshotRelativePath);
     }
 

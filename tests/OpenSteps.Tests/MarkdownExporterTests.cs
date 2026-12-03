@@ -12,14 +12,14 @@ public sealed class MarkdownExporterTests
         session.Steps.Add(new RecordedStep
         {
             ActionType = StepActionType.Manual,
-            GeneratedTitle = "Manual step",
+            GeneratedTitle = "手动步骤",
             UserTitle = "New step",
             UserDescription = "User description here."
         });
 
         var markdown = new MarkdownBuilder().BuildMarkdown(session);
 
-        Assert.Contains("## Step 1: New step", markdown);
+        Assert.Contains("## 第 1 步：New step", markdown);
         Assert.Contains("User description here.", markdown);
         Assert.DoesNotContain("![Step 1]", markdown);
     }
@@ -32,8 +32,8 @@ public sealed class MarkdownExporterTests
 
         var markdown = new MarkdownBuilder().BuildMarkdown(session);
 
-        Assert.Contains("## Step 1: Edited", markdown);
-        Assert.DoesNotContain("## Step 1: Generated", markdown);
+        Assert.Contains("## 第 1 步：Edited", markdown);
+        Assert.DoesNotContain("## 第 1 步：Generated", markdown);
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public sealed class MarkdownExporterTests
 
         var markdown = new MarkdownBuilder().BuildMarkdown(session);
 
-        Assert.True(markdown.IndexOf("## Step 1: First", StringComparison.Ordinal) < markdown.IndexOf("## Step 2: Second", StringComparison.Ordinal));
+        Assert.True(markdown.IndexOf("## 第 1 步：First", StringComparison.Ordinal) < markdown.IndexOf("## 第 2 步：Second", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public sealed class MarkdownExporterTests
 
         var markdown = new MarkdownBuilder().BuildMarkdown(session);
 
-        Assert.Contains("## Step 1: Missing", markdown);
+        Assert.Contains("## 第 1 步：Missing", markdown);
         Assert.DoesNotContain("images/step-001.png", markdown);
     }
 
@@ -90,8 +90,8 @@ public sealed class MarkdownExporterTests
         Assert.True(File.Exists(Path.Combine(result.ExportFolder, "images", "step-001.png")));
         var markdown = await File.ReadAllTextAsync(result.MarkdownPath);
         Assert.Contains("# Test Guide", markdown);
-        Assert.Contains("## Step 1: Open File menu", markdown);
-        Assert.Contains("![Step 1](images/step-001.png)", markdown);
+        Assert.Contains("## 第 1 步：Open File menu", markdown);
+        Assert.Contains("![第 1 步](images/step-001.png)", markdown);
         Assert.DoesNotContain("AppData", markdown, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -116,7 +116,7 @@ public sealed class MarkdownExporterTests
         Assert.True(File.Exists(result.HtmlPath));
         Assert.Contains(result.MarkdownPath, result.OutputPaths);
         Assert.Contains(result.HtmlPath, result.OutputPaths);
-        Assert.Contains("<h2>Step 1: Export formats</h2>", await File.ReadAllTextAsync(result.HtmlPath));
+        Assert.Contains("<h2>第 1 步：Export formats</h2>", await File.ReadAllTextAsync(result.HtmlPath));
     }
 
     [Fact]
@@ -190,7 +190,7 @@ public sealed class MarkdownExporterTests
         var result = await new MarkdownExporter().ExportAsync(session, temp);
         var markdown = await File.ReadAllTextAsync(result.MarkdownPath);
 
-        Assert.Contains("Step 1 screenshot was missing", Assert.Single(result.Warnings));
+        Assert.Contains("第 1 步的截图缺失", Assert.Single(result.Warnings));
         Assert.DoesNotContain("images/step-001.png", markdown);
     }
 

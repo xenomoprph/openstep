@@ -62,7 +62,7 @@ public partial class CropWindow : Window
     {
         if (_selection is not { Width: > 1, Height: > 1 } selection)
         {
-            WinForms.MessageBox.Show("Select an area to crop first.", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
+            WinForms.MessageBox.Show("请先框选一个裁剪区域。", "OpenSteps", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
             return;
         }
 

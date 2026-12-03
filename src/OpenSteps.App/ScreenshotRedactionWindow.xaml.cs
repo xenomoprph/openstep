@@ -618,7 +618,7 @@ public partial class ScreenshotRedactionWindow : Window
     {
         if (!File.Exists(path))
         {
-            throw new FileNotFoundException("Screenshot was not found.", path);
+            throw new FileNotFoundException("找不到截图。", path);
         }
 
         var image = new BitmapImage();

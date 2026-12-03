@@ -8,3 +8,6 @@ TestResults/
 *.nupkg
 artifacts/
 publish/
+
+# 发布产物（单文件 exe / 调试符号，不入源码库）
+publish-single/

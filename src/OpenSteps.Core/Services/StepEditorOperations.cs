@@ -11,8 +11,8 @@ public static class StepEditorOperations
             Index = 1,
             Timestamp = DateTimeOffset.Now,
             ActionType = StepActionType.Manual,
-            GeneratedTitle = "Manual step",
-            UserTitle = "New step",
+            GeneratedTitle = "手动步骤",
+            UserTitle = "新步骤",
             UserDescription = string.Empty,
             ScreenshotRelativePath = null
         };

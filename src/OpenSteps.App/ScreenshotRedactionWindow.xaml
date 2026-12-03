@@ -1,7 +1,7 @@
 <Window x:Class="OpenSteps.App.ScreenshotRedactionWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Edit Screenshot" Height="760" Width="1080" MinHeight="560" MinWidth="760"
+        Title="编辑截图" Height="760" Width="1080" MinHeight="560" MinWidth="760"
         Background="{StaticResource AppBackgroundBrush}">
     <Grid>
         <Grid.RowDefinitions>
@@ -16,41 +16,41 @@
             </Border.Effect>
             <DockPanel LastChildFill="False">
                 <WrapPanel DockPanel.Dock="Left" VerticalAlignment="Center">
-                    <TextBlock Text="Tool" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"
+                    <TextBlock Text="工具" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"
                                VerticalAlignment="Center" Margin="0,0,10,0" />
-                    <Button x:Name="PixelateToolButton" Content="Pixel" ToolTip="Pixelate"
+                    <Button x:Name="PixelateToolButton" Content="像素" ToolTip="马赛克"
                             Click="PixelateTool_Click"
                             Padding="12,6" Margin="0,0,8,0" FontWeight="SemiBold" />
-                    <Button x:Name="RedCircleToolButton" Content="Circle" ToolTip="Draw red circle"
+                    <Button x:Name="RedCircleToolButton" Content="圆形" ToolTip="画红圈"
                             Click="RedCircleTool_Click"
                             Padding="12,6" Margin="0,0,8,0" />
-                    <Button x:Name="RectangleToolButton" Content="Rect" ToolTip="Draw rectangle"
+                    <Button x:Name="RectangleToolButton" Content="矩形" ToolTip="画矩形"
                             Click="RectangleTool_Click"
                             Padding="12,6" Margin="0,0,8,0" />
-                    <Button x:Name="HighlightToolButton" Content="Highlight" ToolTip="Draw semi-transparent highlight"
+                    <Button x:Name="HighlightToolButton" Content="高亮" ToolTip="画半透明高亮"
                             Click="HighlightTool_Click"
                             Padding="12,6" Margin="0,0,8,0" />
-                    <Button x:Name="ArrowToolButton" Content="Arrow" ToolTip="Draw arrow"
+                    <Button x:Name="ArrowToolButton" Content="箭头" ToolTip="画箭头"
                             Click="ArrowTool_Click"
                             Padding="12,6" Margin="0,0,8,0" />
-                    <Button x:Name="NumberToolButton" Content="1" ToolTip="Place numbered marker"
+                    <Button x:Name="NumberToolButton" Content="1" ToolTip="放置数字标记"
                             Click="NumberTool_Click"
                             Padding="12,6" Margin="0,0,8,0" />
-                    <Button x:Name="LetterToolButton" Content="A" ToolTip="Place letter marker"
+                    <Button x:Name="LetterToolButton" Content="A" ToolTip="放置字母标记"
                             Click="LetterTool_Click"
                             Padding="12,6" Margin="0,0,8,0" />
-                    <Button Content="Reset" ToolTip="Reset marker sequence"
+                    <Button Content="重置" ToolTip="重置标记序号"
                             Click="ResetSequence_Click"
                             Padding="12,6" Margin="0,0,8,0" />
-                    <Button Content="Crop" ToolTip="Crop screenshot" Click="Crop_Click"
+                    <Button Content="裁剪" ToolTip="裁剪截图" Click="Crop_Click"
                             Padding="12,6" Margin="0,0,18,0" />
                 </WrapPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button Content="&#xE7A7;" ToolTip="Undo" Click="Undo_Click"
+                    <Button Content="&#xE7A7;" ToolTip="撤销" Click="Undo_Click"
                             Style="{StaticResource IconButton}" Margin="0,0,8,0" />
-                    <Button Content="&#xE894;" ToolTip="Clear all" Click="ClearAll_Click"
+                    <Button Content="&#xE894;" ToolTip="清空全部" Click="ClearAll_Click"
                             Style="{StaticResource IconButton}" Margin="0,0,8,0" />
-                    <Button Content="&#xE74E;" ToolTip="Save" Click="Save_Click"
+                    <Button Content="&#xE74E;" ToolTip="保存" Click="Save_Click"
                             Style="{StaticResource PrimaryIconButton}" />
                 </StackPanel>
             </DockPanel>
