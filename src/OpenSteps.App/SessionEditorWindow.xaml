@@ -96,10 +96,10 @@
         </Border>
 
         <!--  ─────────── Step list ─────────────────────────────────── -->
-        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0">
-            <Grid>
+        <Grid>
                 <!--  Empty state (visible when there are no steps; controlled in code-behind via RefreshSteps)  -->
                 <StackPanel x:Name="EmptyState"
+                            Panel.ZIndex="1"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             Margin="0,140,0,0"
@@ -124,10 +124,35 @@
                                HorizontalAlignment="Center" />
                 </StackPanel>
 
-                <ItemsControl x:Name="StepsList"
-                              ItemsSource="{Binding Steps}"
-                              Padding="28,24,28,32">
-                    <ItemsControl.ItemTemplate>
+                <!--  改用可虚拟化的列表容器：222 步 ≈ 上万界面元素，全量创建会卡 4 秒以上。
+                      虚拟化后只实例化屏幕可见的少数几项。紧贴的外层不要包 ScrollViewer（会禁用虚拟化）。  -->
+                <ListBox x:Name="StepsList"
+                         ItemsSource="{Binding Steps}"
+                         Padding="28,24,28,32"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.ScrollUnit="Pixel">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="Margin" Value="0" />
+                            <Setter Property="Focusable" Value="False" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <ContentPresenter />
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
                         <DataTemplate>
                             <Grid Margin="0,0,0,16">
                                 <Grid.ColumnDefinitions>
@@ -330,9 +355,8 @@
                                 </Border>
                             </Grid>
                         </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </Grid>
-        </ScrollViewer>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+        </Grid>
     </DockPanel>
 </Window>
