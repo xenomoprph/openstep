@@ -79,6 +79,41 @@ public partial class SessionEditorWindow : Window
         await _controller.BackToSavedSessionsFromEditorAsync();
     }
 
+    /// <summary>
+    /// 点击标题框之外的任何地方 → 结束标题编辑（失焦即触发保存）。
+    /// WPF 里点空白区域不会自动移走键盘焦点，所以必须显式处理。
+    /// </summary>
+    private void Window_PreviewMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (!SessionTitleBox.IsKeyboardFocusWithin)
+        {
+            return;
+        }
+        if (e.OriginalSource is System.Windows.DependencyObject src && IsWithin(src, SessionTitleBox))
+        {
+            return;   // 点在标题框内部：继续编辑
+        }
+        System.Windows.Input.Keyboard.ClearFocus();   // 触发 LostFocus → 保存
+    }
+
+    private static bool IsWithin(System.Windows.DependencyObject? node, System.Windows.DependencyObject ancestor)
+    {
+        while (node is not null)
+        {
+            if (ReferenceEquals(node, ancestor))
+            {
+                return true;
+            }
+            node = VisualTreeSafe.GetParentSafe(node);
+        }
+        return false;
+    }
+
+    private async void StartNewRecording_Click(object sender, RoutedEventArgs e)
+    {
+        await _controller.StartNewRecordingFromEditorAsync();
+    }
+
     private async void RecordMore_Click(object sender, RoutedEventArgs e)
     {
         await _controller.StartRecordingFromEditorAsync();

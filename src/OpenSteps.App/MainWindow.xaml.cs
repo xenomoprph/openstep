@@ -283,6 +283,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         // 也避免同步 Invoke 在界面线程忙时阻塞钩子回调。
         _ = Dispatcher.InvokeAsync(async () =>
         {
+            // 步骤查看界面可见时，同一快捷键 = 全新录制（先保存当前会话再新建）。
+            if (_editorWindow?.IsVisible == true && !_isRecording)
+            {
+                await StartNewRecordingFromEditorAsync();
+                return;
+            }
+
             if (_isRecording)
             {
                 await StopRecordingAsync();
@@ -1564,6 +1571,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Show();
         Activate();
         RefreshRecordingStatus();
+    }
+
+    /// <summary>从步骤查看界面发起"全新录制"：先保存当前会话，再新建会话并开始录制。</summary>
+    internal async Task StartNewRecordingFromEditorAsync()
+    {
+        await SaveSessionAsync(showMessage: false);
+        _editorWindow?.Hide();
+        ResetSession();
+        Show();
+        Activate();
+        await StartRecordingAsync();
     }
 
     internal async Task StartRecordingFromEditorAsync()
