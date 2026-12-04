@@ -288,7 +288,8 @@
                                                     Tag="ScreenshotThumb"
                                                     MouseLeftButtonUp="ScreenshotThumb_MouseLeftButtonUp">
                                                 <Grid>
-                                                    <Image Source="{Binding EffectiveScreenshotPath, Converter={StaticResource FileImageConverter}}"
+                                                    <!--  异步加载：后台线程解码，首帧不卡；虚拟化复用容器时防图片串位  -->
+                                                    <Image local:ThumbnailLoader.Path="{Binding EffectiveScreenshotPath}"
                                                            Stretch="Uniform"
                                                            />
 

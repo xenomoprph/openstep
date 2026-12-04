@@ -130,7 +130,8 @@
                                             CornerRadius="11,11,0,0"
                                             ClipToBounds="True">
                                         <Grid>
-                                            <Image Source="{Binding ThumbnailPath, Converter={StaticResource FileImageConverter}}"
+                                            <!--  异步加载：后台解码，首屏不卡  -->
+                                            <Image local:ThumbnailLoader.Path="{Binding ThumbnailPath}"
                                                    Stretch="UniformToFill" />
                                             <Button Content="&#xE74D;"
                                                     ToolTip="删除录制"

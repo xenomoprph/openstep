@@ -74,6 +74,45 @@ public sealed class FileImageConverter : IValueConverter
         return System.Windows.Data.Binding.DoNothing;
     }
 
+    /// <summary>缓存命中则直接返回（供异步加载器做"命中即同步显示"的快路径）。</summary>
+    public static bool TryGetCached(string path, out BitmapImage image)
+    {
+        lock (CacheSync)
+        {
+            return Cache.TryGetValue(path, out image!);
+        }
+    }
+
+    /// <summary>按缩略图尺寸解码并写入缓存；供后台线程调用（返回值已 Freeze，可跨线程）。</summary>
+    public static BitmapImage? LoadScaledForBackground(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return null;
+        }
+        try
+        {
+            var image = LoadScaled(path);
+            lock (CacheSync)
+            {
+                if (!Cache.ContainsKey(path))
+                {
+                    while (Cache.Count >= CacheLimit && CacheOrder.Count > 0)
+                    {
+                        Cache.Remove(CacheOrder.Dequeue());
+                    }
+                    Cache[path] = image;
+                    CacheOrder.Enqueue(path);
+                }
+            }
+            return image;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     /// <summary>按缩略图尺寸解码（而非原图全尺寸）；文件句柄在 OnLoad 后立即释放。</summary>
     private static BitmapImage LoadScaled(string path)
     {
