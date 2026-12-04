@@ -43,6 +43,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private GlobalKeyboardHook? _keyboardHook;
     private HotkeyHook? _hotkeyHook;
     private bool _capturingHotkey;
+    private Action? _cancelHotkeyCapture;
     private RecordedStep? _pendingTypingStep;
     private RecordedStep? _screenshotCaptureTargetStep;
     private SessionEditorWindow? _editorWindow;
@@ -74,6 +75,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _recordingStatusTimer.Tick += (_, _) => RefreshRecordingStatus();
         ResetSession();
         Closing += MainWindow_Closing;
+        PreviewKeyDown += MainWindow_PreviewKeyDown;
         RefreshRecordingStatus();
     }
 
@@ -289,6 +291,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         if (_capturingHotkey)
         {
+            // 再次点击表示放弃修改，退出等待态。
+            _cancelHotkeyCapture?.Invoke();
             return;
         }
 
@@ -321,22 +325,20 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
-    /// <summary>等待用户按下任意键，用短轮询读取修饰键，拼成组合键文本。</summary>
+    /// <summary>等待用户按下功能键，用短轮询读取按键状态。不设超时——由用户主动取消（再点按钮 / Esc）。</summary>
     private Task<string> WaitForNextHotkeyAsync()
     {
         var completion = new TaskCompletionSource<string>();
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
-        var started = DateTime.Now;
+
+        _cancelHotkeyCapture = () =>
+        {
+            timer.Stop();
+            completion.TrySetResult(string.Empty);
+        };
 
         timer.Tick += (_, _) =>
         {
-            if ((DateTime.Now - started).TotalSeconds > 5)
-            {
-                timer.Stop();
-                completion.TrySetResult(string.Empty);
-                return;
-            }
-
             var combo = HotkeyHook.CapturePressedCombo();
             if (!string.IsNullOrWhiteSpace(combo))
             {
@@ -1328,6 +1330,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Show();
         Activate();
         await StartRecordingAsync();
+    }
+
+    /// <summary>等待改键时按 Esc 取消。</summary>
+    private void MainWindow_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (_capturingHotkey && e.Key == System.Windows.Input.Key.Escape)
+        {
+            e.Handled = true;
+            _cancelHotkeyCapture?.Invoke();
+        }
     }
 
     private async void MainWindow_Closing(object? sender, CancelEventArgs e)
