@@ -76,6 +76,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         ResetSession();
         Closing += MainWindow_Closing;
         PreviewKeyDown += MainWindow_PreviewKeyDown;
+        Loaded += (_, _) => DisableNativeToolTips();
         RefreshRecordingStatus();
     }
 
@@ -363,34 +364,55 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             popup = new System.Windows.Controls.Primitives.Popup
             {
                 PlacementTarget = this,
-                Placement = System.Windows.Controls.Primitives.PlacementMode.Relative,
+                Placement = System.Windows.Controls.Primitives.PlacementMode.Custom,
                 StaysOpen = true,
                 AllowsTransparency = true,
-                Child = border
+                Child = border,
+                // 回调由 WPF 提供气泡真实尺寸（物理像素）：右边缘贴窗口左边缘外侧，纵向以鼠标居中。
+                CustomPopupPlacementCallback = (popupSize, targetSize, offset) =>
+                {
+                    var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+                    var mouseY = System.Windows.Input.Mouse.GetPosition(this).Y * dpi.DpiScaleY;
+                    return new[]
+                    {
+                        new System.Windows.Controls.Primitives.CustomPopupPlacement(
+                            new System.Windows.Point(-(popupSize.Width + 10), mouseY - popupSize.Height / 2),
+                            System.Windows.Controls.Primitives.PopupPrimaryAxis.None)
+                    };
+                }
             };
         }
         return popup;
     }
 
     /// <summary>把气泡贴到工具栏左边缘外侧，纵向以鼠标位置为中心。</summary>
-    private void PlaceTip(System.Windows.Controls.Primitives.Popup popup, System.Windows.Controls.Border border)
-    {
-        border.Measure(new System.Windows.Size(240, double.PositiveInfinity));
-        var size = border.DesiredSize;
-        var mouseY = System.Windows.Input.Mouse.GetPosition(this).Y;
-        popup.HorizontalOffset = -(size.Width + 10);
-        popup.VerticalOffset = mouseY - size.Height / 2;
-    }
-
     private void ShowHoverTip(string text)
     {
         var popup = EnsureTip(ref _hoverTip, ref _hoverTipBorder, ref _hoverTipText);
         if (_hoverTipText is not null) _hoverTipText.Text = text;
-        PlaceTip(popup, _hoverTipBorder!);
         popup.IsOpen = true;
     }
 
     private System.Windows.FrameworkElement? _tipOwner;
+
+    /// <summary>系统原生 ToolTip 会重复弹在按钮下方，逐个禁用（该附加属性不向子元素继承）。</summary>
+    private void DisableNativeToolTips()
+    {
+        void Walk(System.Windows.DependencyObject node)
+        {
+            var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);
+            for (var i = 0; i < count; i++)
+            {
+                var child = System.Windows.Media.VisualTreeHelper.GetChild(node, i);
+                if (child is System.Windows.FrameworkElement fe)
+                {
+                    System.Windows.Controls.ToolTipService.SetIsEnabled(fe, false);
+                }
+                Walk(child);
+            }
+        }
+        Walk(this);
+    }
 
     /// <summary>鼠标移动时自己判断落在哪个带提示的按钮上，显示贴边气泡（系统提示已禁用）。</summary>
     private void Window_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
@@ -443,7 +465,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         CloseHotkeyTip();
         var popup = EnsureTip(ref _hotkeyTip, ref _hotkeyTipBorder, ref _hotkeyTipText);
         if (_hotkeyTipText is not null) _hotkeyTipText.Text = text;
-        PlaceTip(popup, _hotkeyTipBorder!);
         popup.IsOpen = true;
 
         if (autoCloseMs > 0)
