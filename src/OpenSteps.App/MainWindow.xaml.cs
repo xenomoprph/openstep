@@ -387,7 +387,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                     var inset = 12 * dpi.DpiScaleY;
                     // 底板外侧有投影带，气泡微盖住最浓的一段（4px）即可视觉无缝，
                     // 又不至于明显侵入底板。
-                    var overlap = 4;
+                    var overlap = 6;
                     return new[]
                     {
                         // 上方：气泡底边压住底板上沿
