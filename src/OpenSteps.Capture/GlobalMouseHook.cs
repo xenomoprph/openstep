@@ -27,6 +27,15 @@ public sealed class GlobalMouseHook : IDisposable
 
     public event EventHandler<ClickCapturedEventArgs>? ClickCaptured;
 
+    /// <summary>滚轮事件（未聚合，调用方按静默窗口合并）。</summary>
+    public event EventHandler<ScrollCapturedEventArgs>? ScrollCaptured;
+
+    /// <summary>左键按下（立即通知，不受双击判定窗口延迟）——手势会话的起点。</summary>
+    public event EventHandler<(int X, int Y)>? LeftButtonPressed;
+
+    /// <summary>左键松开（带坐标）——手势会话需要它来定型「按下→松开」。</summary>
+    public event EventHandler<(int X, int Y)>? LeftButtonReleased;
+
     public bool IsRunning => _hookHandle != IntPtr.Zero;
 
     public void Start()
@@ -62,7 +71,28 @@ public sealed class GlobalMouseHook : IDisposable
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && (wParam == NativeMethods.WM_LBUTTONDOWN || wParam == NativeMethods.WM_RBUTTONDOWN))
+        if (nCode >= 0 && (wParam == NativeMethods.WM_MOUSEWHEEL || wParam == NativeMethods.WM_MOUSEHWHEEL))
+        {
+            var scrollData = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+            if (!_shouldIgnoreClick(scrollData.Pt.X, scrollData.Pt.Y))
+            {
+                // 滚轮增量在 mouseData 的高 16 位，是有符号短整型
+                var delta = (short)((scrollData.MouseData >> 16) & 0xFFFF);
+                ScrollCaptured?.Invoke(
+                    this,
+                    new ScrollCapturedEventArgs(delta, scrollData.Pt.X, scrollData.Pt.Y,
+                        wParam == NativeMethods.WM_MOUSEHWHEEL, ReadModifiers()));
+            }
+        }
+        else if (nCode >= 0 && wParam == NativeMethods.WM_LBUTTONUP)
+        {
+            var upData = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+            if (!_shouldIgnoreClick(upData.Pt.X, upData.Pt.Y))
+            {
+                LeftButtonReleased?.Invoke(this, (upData.Pt.X, upData.Pt.Y));
+            }
+        }
+        else if (nCode >= 0 && (wParam == NativeMethods.WM_LBUTTONDOWN || wParam == NativeMethods.WM_RBUTTONDOWN))
         {
             var data = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
             if (!_shouldIgnoreClick(data.Pt.X, data.Pt.Y))
@@ -70,10 +100,11 @@ public sealed class GlobalMouseHook : IDisposable
                 if (wParam == NativeMethods.WM_RBUTTONDOWN)
                 {
                     FlushPendingLeftClick();
-                    ClickCaptured?.Invoke(this, new ClickCapturedEventArgs(data.Pt.X, data.Pt.Y, StepActionType.RightClick, "Right"));
+                    ClickCaptured?.Invoke(this, new ClickCapturedEventArgs(data.Pt.X, data.Pt.Y, StepActionType.RightClick, "Right", modifiers: ReadModifiers()));
                 }
                 else
                 {
+                    LeftButtonPressed?.Invoke(this, (data.Pt.X, data.Pt.Y));
                     HandleLeftClick(data.Pt.X, data.Pt.Y);
                 }
             }
@@ -99,12 +130,13 @@ public sealed class GlobalMouseHook : IDisposable
                     StepActionType.DoubleClick,
                     "Left",
                     2,
-                    $"Second left click within {_doubleClickTime.TotalMilliseconds:0} ms and {_doubleClickWidth}x{_doubleClickHeight}px system bounds.");
+                    $"Second left click within {_doubleClickTime.TotalMilliseconds:0} ms and {_doubleClickWidth}x{_doubleClickHeight}px system bounds.",
+                    ReadModifiers());
             }
             else
             {
                 _pendingLeftClickTimer?.Dispose();
-                _pendingLeftClick = new PendingLeftClick(x, y, now);
+                _pendingLeftClick = new PendingLeftClick(x, y, now, ReadModifiers());
                 _pendingLeftClickTimer = new System.Threading.Timer(_ => FlushPendingLeftClick(), null, _doubleClickTime, Timeout.InfiniteTimeSpan);
             }
         }
@@ -136,11 +168,29 @@ public sealed class GlobalMouseHook : IDisposable
             _pendingLeftClickTimer = null;
             var pending = _pendingLeftClick;
             _pendingLeftClick = null;
-            click = new ClickCapturedEventArgs(pending.X, pending.Y, StepActionType.Click, "Left");
+            click = new ClickCapturedEventArgs(pending.X, pending.Y, StepActionType.Click, "Left", modifiers: pending.Modifiers);
         }
 
         ClickCaptured?.Invoke(this, click);
     }
 
-    private sealed record PendingLeftClick(int X, int Y, DateTimeOffset Timestamp);
+    /// <summary>读出当前按住的修饰键（Ctrl / Alt / Shift），拼成 Ctrl+Shift 这样的文本。</summary>
+    /// <summary>当前按住的修饰键（供上层在手势开始时取样）。</summary>
+    public static string? CurrentModifiers => ReadModifiers();
+
+    private static string? ReadModifiers()
+    {
+        var parts = new List<string>(3);
+        if (IsKeyDown(0x11) || IsKeyDown(0xA2) || IsKeyDown(0xA3)) parts.Add("Ctrl");
+        if (IsKeyDown(0x12) || IsKeyDown(0xA4) || IsKeyDown(0xA5)) parts.Add("Alt");
+        if (IsKeyDown(0x10) || IsKeyDown(0xA0) || IsKeyDown(0xA1)) parts.Add("Shift");
+        return parts.Count == 0 ? null : string.Join("+", parts);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    private static bool IsKeyDown(int vKey) => (GetAsyncKeyState(vKey) & 0x8000) != 0;
+
+    private sealed record PendingLeftClick(int X, int Y, DateTimeOffset Timestamp, string? Modifiers);
 }

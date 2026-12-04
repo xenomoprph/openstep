@@ -8,7 +8,8 @@ public sealed class ClickCapturedEventArgs(
     StepActionType actionType = StepActionType.Click,
     string mouseButton = "Left",
     int clickCount = 1,
-    string? doubleClickDetectionReason = null) : EventArgs
+    string? doubleClickDetectionReason = null,
+    string? modifiers = null) : EventArgs
 {
     public int X { get; } = x;
 
@@ -21,4 +22,7 @@ public sealed class ClickCapturedEventArgs(
     public int ClickCount { get; } = clickCount;
 
     public string? DoubleClickDetectionReason { get; } = doubleClickDetectionReason;
+
+    /// <summary>按下时按住的修饰键，如 Ctrl、Ctrl+Shift（无则 null）。</summary>
+    public string? Modifiers { get; } = modifiers;
 }

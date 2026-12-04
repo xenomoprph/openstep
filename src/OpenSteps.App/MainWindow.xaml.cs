@@ -52,6 +52,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private WinForms.ToolStripMenuItem? _trayPauseItem;
     private int _pendingTypingKeyCount;
     private bool _isRecording;
+    private readonly ScrollAggregator _scrollAggregator = new();
+    private DispatcherTimer? _scrollFlushTimer;
+    private int _lastScrollX;
+    private int _lastScrollY;
+    private RecordedStep? _lastClickStep;      // 本次按下对应的、已创建的点击步骤
+    private DateTime _clickDownAt;
+    private int _clickDownX;
+    private int _clickDownY;
+    private bool _gestureHadScroll;
+    private bool _skipNextRelease;
+    private string? _lastScrollModifiers;
+    private string? _gestureModifiers;
     private bool _isPaused;
     private DateTimeOffset _recordingStartedAt;
     private AppSettings _settings = new();
@@ -630,6 +642,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
             _mouseHook = new GlobalMouseHook(ShouldIgnoreClick);
             _mouseHook.ClickCaptured += MouseHook_ClickCaptured;
+            _mouseHook.ScrollCaptured += MouseHook_ScrollCaptured;
+            _mouseHook.LeftButtonPressed += MouseHook_LeftButtonPressed;
+            _mouseHook.LeftButtonReleased += MouseHook_LeftButtonReleased;
             _mouseHook.Start();
 
             _keyboardHook = new GlobalKeyboardHook(ShouldIgnoreKeyboard);
@@ -658,6 +673,146 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         return false;
     }
 
+    /// <summary>滚轮事件先累积，600 毫秒无新事件才合并成一条步骤（否则滚一下会生成几十条）。</summary>
+    private void MouseHook_ScrollCaptured(object? sender, ScrollCapturedEventArgs e)
+    {
+        if (!_isRecording || _isPaused)
+        {
+            return;
+        }
+
+        if (_lastClickStep is not null)
+        {
+            _gestureHadScroll = true;   // 处于"按住"期间发生了滚动 → 判定为滚选，不计长按
+        }
+
+        _lastScrollModifiers = e.Modifiers;
+        _scrollAggregator.Add(e.Delta, e.IsHorizontal);
+        _lastScrollX = e.X;
+        _lastScrollY = e.Y;
+
+        _scrollFlushTimer ??= CreateScrollFlushTimer();
+        _scrollFlushTimer.Stop();   // 每次新事件都把静默窗口往后推
+        _scrollFlushTimer.Start();
+    }
+
+    private DispatcherTimer CreateScrollFlushTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            var summary = _scrollAggregator.Flush();
+            if (summary is null || !_isRecording || _isPaused)
+            {
+                return;
+            }
+
+            var x = _lastScrollX;
+            var y = _lastScrollY;
+            _ = Dispatcher.InvokeAsync(async () => await CaptureStepAsync(
+                x, y, null, StepActionType.Scroll, "Wheel", 1, null, step =>
+                {
+                    step.ScrollDirection = summary.Direction;
+                    step.ScrollTicks = summary.Ticks;
+                    if (_lastScrollModifiers is { Length: > 0 } scrollModifiers)
+                    {
+                        step.Modifiers = scrollModifiers;
+                    }
+                }));
+        };
+        return timer;
+    }
+
+    /// <summary>
+    /// 左键按下：记录手势起点（不受双击判定窗口延迟）。
+    /// </summary>
+    private void MouseHook_LeftButtonPressed(object? sender, (int X, int Y) e)
+    {
+        if (!_isRecording || _isPaused)
+        {
+            return;
+        }
+
+        _gestureModifiers = GlobalMouseHook.CurrentModifiers;
+        _clickDownAt = DateTime.UtcNow;
+        _clickDownX = e.X;
+        _clickDownY = e.Y;
+        _gestureHadScroll = false;
+        _skipNextRelease = false;
+    }
+
+    /// <summary>
+    /// 左键松开：给本次手势定型。
+    /// - 无中间动作 + 短（&lt;0.4 秒）→ 保持「点击」
+    /// - 无中间动作 + 长（≥0.4 秒）→ 改写为「按住 X 秒」
+    /// - 有移动或滚轮 → 改写按下段为「拖拽·按下」，并补一条「松开」段
+    /// 移动判定只比较起点与终点距离，不监听移动事件（避免高频事件影响性能）。
+    /// </summary>
+    private void MouseHook_LeftButtonReleased(object? sender, (int X, int Y) e)
+    {
+        if (!_isRecording || _isPaused || _skipNextRelease)
+        {
+            _skipNextRelease = false;
+            return;
+        }
+
+        var step = _lastClickStep;
+        _lastClickStep = null;
+        if (step is null)
+        {
+            return;   // 短点击：步骤尚未创建（0.5 秒后才会生成），无需改写
+        }
+
+        // 只改写"同一次按下"产生的步骤（坐标须与按下点一致）
+        if (step.ClickX != _clickDownX || step.ClickY != _clickDownY)
+        {
+            return;
+        }
+
+        var durationMs = (int)(DateTime.UtcNow - _clickDownAt).TotalMilliseconds;
+        var moved = Math.Abs(e.X - _clickDownX) > GestureMoveThresholdPx
+                    || Math.Abs(e.Y - _clickDownY) > GestureMoveThresholdPx;
+
+        if (_gestureHadScroll || moved)
+        {
+            step.ActionType = StepActionType.DragStart;
+            if (_gestureModifiers is { Length: > 0 } gestureModifiers)
+            {
+                step.Modifiers = gestureModifiers;
+            }
+            RebuildTitle(step);
+            RefreshStepViews();
+            var mods = step.Modifiers;
+            _ = Dispatcher.InvokeAsync(async () =>
+            {
+                await CaptureStepAsync(e.X, e.Y, null, StepActionType.DragEnd, "Left", 1, null,
+                    mods is null ? null : st => st.Modifiers = mods);
+                await SaveSessionAsync(showMessage: false);
+            });
+            return;
+        }
+
+        if (durationMs >= LongPressThresholdMs)
+        {
+            step.HoldDurationMs = durationMs;
+            RebuildTitle(step);
+            RefreshStepViews();
+            _ = SaveSessionAsync(showMessage: false);
+        }
+    }
+
+    private const int GestureMoveThresholdPx = 8;
+    private const int LongPressThresholdMs = 400;
+
+    private void RebuildTitle(RecordedStep step)
+    {
+        var title = _titleGenerator.GenerateWithReason(step);
+        step.GeneratedTitle = title.Title;
+        step.GeneratedTitleReason = title.Reason;
+        step.UserTitle = step.GeneratedTitle;
+    }
+
     private void MouseHook_ClickCaptured(object? sender, ClickCapturedEventArgs e)
     {
         if (!_isRecording || _isPaused)
@@ -665,7 +820,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
         }
 
-        Dispatcher.BeginInvoke(async () => await HandleCapturedClickAsync(e.X, e.Y, e.ActionType, e.MouseButton, e.ClickCount, e.DoubleClickDetectionReason));
+        if (e.ActionType == StepActionType.DoubleClick)
+        {
+            // 双击不是"按住"：清掉待改写步骤，并跳过紧随其后的松开定型。
+            _lastClickStep = null;
+            _skipNextRelease = true;
+        }
+
+        Dispatcher.BeginInvoke(async () => await HandleCapturedClickAsync(e.X, e.Y, e.ActionType, e.MouseButton, e.ClickCount, e.DoubleClickDetectionReason, e.Modifiers));
     }
 
     private void KeyboardHook_KeyboardInputCaptured(object? sender, KeyboardInputEventArgs e)
@@ -684,7 +846,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         StepActionType actionType,
         string mouseButton,
         int clickCount,
-        string? doubleClickDetectionReason)
+        string? doubleClickDetectionReason,
+        string? modifiers = null)
     {
         var openStepsHandles = GetOpenStepsWindowHandles();
         var immediateTarget = _clickTargetClassifier.ClassifyPoint(x, y, openStepsHandles);
@@ -715,21 +878,29 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
         }
 
-        await CaptureStepAsync(x, y, resolution, actionType, mouseButton, clickCount, doubleClickDetectionReason);
+        var created = await CaptureStepAsync(
+            x, y, resolution, actionType, mouseButton, clickCount, doubleClickDetectionReason,
+            modifiers is null ? null : step => step.Modifiers = modifiers);
+        if (created is not null && actionType == StepActionType.Click)
+        {
+            // 留待松开时定型：短点击保持原样；长按 / 拖拽会在这里被改写。
+            _lastClickStep = created;
+        }
     }
 
-    private async Task CaptureStepAsync(
+    private async Task<RecordedStep?> CaptureStepAsync(
         int x,
         int y,
         CaptureTargetResolution? resolution = null,
         StepActionType actionType = StepActionType.Click,
         string mouseButton = "Left",
         int clickCount = 1,
-        string? doubleClickDetectionReason = null)
+        string? doubleClickDetectionReason = null,
+        Action<RecordedStep>? fillStep = null)
     {
         if (!await _captureLock.WaitAsync(0))
         {
-            return;
+            return null;
         }
 
         try
@@ -784,6 +955,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 step.CaptureError = AppendError(step.CaptureError, $"界面元素识别失败：{ex.Message}");
             }
 
+            fillStep?.Invoke(step);
+
             var title = _titleGenerator.GenerateWithReason(step);
             step.GeneratedTitle = title.Title;
             step.GeneratedTitleReason = title.Reason;
@@ -805,6 +978,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             RenumberSteps();
             RefreshRecordingStatus();
             UpdateSessionSummary();
+            return step;
         }
         finally
         {
@@ -2033,6 +2207,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (_mouseHook is not null)
             {
                 _mouseHook.ClickCaptured -= MouseHook_ClickCaptured;
+                _mouseHook.ScrollCaptured -= MouseHook_ScrollCaptured;
+                _mouseHook.LeftButtonPressed -= MouseHook_LeftButtonPressed;
+                _mouseHook.LeftButtonReleased -= MouseHook_LeftButtonReleased;
                 _mouseHook.Dispose();
             }
         }

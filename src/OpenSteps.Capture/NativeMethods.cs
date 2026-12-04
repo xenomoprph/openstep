@@ -8,6 +8,9 @@ internal static partial class NativeMethods
     internal const int WH_KEYBOARD_LL = 13;
     internal const int WM_LBUTTONDOWN = 0x0201;
     internal const int WM_RBUTTONDOWN = 0x0204;
+    internal const int WM_LBUTTONUP = 0x0202;
+    internal const int WM_MOUSEWHEEL = 0x020A;
+    internal const int WM_MOUSEHWHEEL = 0x020E;
     internal const int WM_KEYDOWN = 0x0100;
     internal const int WM_SYSKEYDOWN = 0x0104;
     internal const int SM_CXDOUBLECLK = 36;

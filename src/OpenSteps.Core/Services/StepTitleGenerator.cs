@@ -9,8 +9,61 @@ public sealed class StepTitleGenerator
         return GenerateWithReason(step).Title;
     }
 
+    /// <summary>
+    /// 标题入口：先按动作生成基础标题，再统一补修饰键前缀
+    /// （Ctrl+点击、Ctrl+滚动 这类组合操作，修饰键是信息量最大的部分）。
+    /// </summary>
     public StepTitleResult GenerateWithReason(RecordedStep step)
     {
+        var core = GenerateCore(step);
+        if (string.IsNullOrWhiteSpace(step.Modifiers) || !IsPointerAction(step.ActionType))
+        {
+            return core;
+        }
+        return new StepTitleResult($"{step.Modifiers}+{core.Title}", $"{core.Reason} · 含{step.Modifiers}");
+    }
+
+    private static bool IsPointerAction(StepActionType actionType) => actionType is
+        StepActionType.Click or StepActionType.RightClick or StepActionType.DoubleClick
+        or StepActionType.Scroll or StepActionType.DragStart or StepActionType.DragEnd;
+
+    private StepTitleResult GenerateCore(RecordedStep step)
+    {
+        if (step.ActionType == StepActionType.Scroll && !string.IsNullOrWhiteSpace(step.ScrollDirection))
+        {
+            var dir = ScrollAggregator.DescribeDirection(step.ScrollDirection);
+            var ticks = Math.Max(1, step.ScrollTicks);
+            var onWhat = Shorten(step.ElementName) ?? Clean(step.WindowTitle);
+            return string.IsNullOrWhiteSpace(onWhat)
+                ? new StepTitleResult($"{dir}滚动 {ticks} 格", "滚轮 · 无目标名")
+                : new StepTitleResult($"{dir}滚动 {ticks} 格（在“{onWhat}”上）", "滚轮 · 目标名");
+        }
+
+        if (step.ActionType == StepActionType.DragStart)
+        {
+            var target = Shorten(step.ElementName) ?? Clean(step.WindowTitle);
+            return string.IsNullOrWhiteSpace(target)
+                ? new StepTitleResult("按住并开始拖动", "拖拽 · 按下段")
+                : new StepTitleResult($"按住“{target}”", "拖拽 · 按下段");
+        }
+
+        if (step.ActionType == StepActionType.DragEnd)
+        {
+            var target = Shorten(step.ElementName) ?? Clean(step.WindowTitle);
+            return string.IsNullOrWhiteSpace(target)
+                ? new StepTitleResult("松开鼠标", "拖拽 · 松开段")
+                : new StepTitleResult($"在“{target}”松开", "拖拽 · 松开段");
+        }
+
+        if (step.ActionType == StepActionType.Click && step.HoldDurationMs is >= 400)
+        {
+            var held = Shorten(step.ElementName) ?? Clean(step.WindowTitle);
+            var seconds = (step.HoldDurationMs.Value / 1000.0).ToString("0.0");
+            return string.IsNullOrWhiteSpace(held)
+                ? new StepTitleResult($"按住 {seconds} 秒", "长按 · 无目标名")
+                : new StepTitleResult($"按住“{held}” {seconds} 秒", "长按 · 目标名");
+        }
+
         if (step.ActionType == StepActionType.Shortcut && !string.IsNullOrWhiteSpace(step.ShortcutName))
         {
             return new StepTitleResult($"按下 {step.ShortcutName}", "键盘快捷键");
@@ -47,7 +100,7 @@ public sealed class StepTitleGenerator
             return new StepTitleResult("输入文本", "文本输入兜底");
         }
 
-        var name = Clean(step.ElementName);
+        var name = Shorten(step.ElementName);
         var controlType = Clean(step.ControlType);
         var verb = GetPointerVerb(step.ActionType);
         var actionName = GetActionName(step.ActionType);
@@ -94,6 +147,8 @@ public sealed class StepTitleGenerator
         {
             StepActionType.RightClick => "右键单击",
             StepActionType.DoubleClick => "双击",
+            StepActionType.DragStart => "按住",
+            StepActionType.DragEnd => "松开",
             _ => "点击"
         };
     }
@@ -101,6 +156,20 @@ public sealed class StepTitleGenerator
     private static bool IsControlType(string? actual, string expected)
     {
         return actual?.Contains(expected, StringComparison.OrdinalIgnoreCase) == true;
+    }
+
+    /// <summary>标题里元素名最多显示的字数（超出截断，避免把整段卡片文字塞进标题）。</summary>
+    private const int MaxNameLength = 16;
+
+    /// <summary>把过长的元素名截断成「前 16 字…」，保持标题可读。</summary>
+    private static string? Shorten(string? value)
+    {
+        var cleaned = Clean(value);
+        if (cleaned is null || cleaned.Length <= MaxNameLength)
+        {
+            return cleaned;
+        }
+        return cleaned[..MaxNameLength] + "…";
     }
 
     private static string? Clean(string? value)
@@ -118,6 +187,9 @@ public sealed class StepTitleGenerator
             StepActionType.Shortcut => "快捷键",
             StepActionType.SpecialKey => "按键",
             StepActionType.Manual => "手动",
+            StepActionType.Scroll => "滚动",
+            StepActionType.DragStart => "拖拽",
+            StepActionType.DragEnd => "松开",
             StepActionType.RightClick => "右键",
             StepActionType.DoubleClick => "双击",
             _ => "步骤"

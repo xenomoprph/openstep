@@ -33,6 +33,7 @@ public sealed class UiAutomationService
             var parentChain = BuildParentChain(element);
             var candidates = CollectCandidates(element, x, y);
             var chosen = ChooseElement(rawElement, candidates, x, y);
+            chosen = TryRefineNameByTextPoint(chosen, element, x, y);
             var quality = IsUseful(chosen)
                 ? UiAutomationQuality.UsefulElementFound
                 : UiAutomationQuality.GenericContainerOnly;
@@ -95,6 +96,41 @@ public sealed class UiAutomationService
         {
             return Failed(ex.Message);
         }
+    }
+
+    /// <summary>
+    /// 名称过长时，用「按坐标取文本范围」的接口尝试取到更精确的一段（例如卡片里被点中的那一行）。
+    /// 只对支持文本模式的控件有效；取不到、抛异常、或结果不比原名短，都静默沿用原名——绝不影响主流程。
+    /// </summary>
+    private static ElementSnapshot TryRefineNameByTextPoint(ElementSnapshot chosen, AutomationElement element, int x, int y)
+    {
+        const int longNameThreshold = 16;
+        if (string.IsNullOrWhiteSpace(chosen.Name) || chosen.Name.Length <= longNameThreshold)
+        {
+            return chosen;
+        }
+
+        try
+        {
+            if (!element.TryGetCurrentPattern(TextPattern.Pattern, out var patternObject)
+                || patternObject is not TextPattern textPattern)
+            {
+                return chosen;
+            }
+
+            var range = textPattern.RangeFromPoint(new System.Windows.Point(x, y));
+            var localText = range?.GetText(-1)?.Trim();
+            if (!string.IsNullOrWhiteSpace(localText) && localText.Length < chosen.Name.Length)
+            {
+                return chosen with { Name = localText };
+            }
+        }
+        catch (Exception)
+        {
+            // 该控件不支持或坐标处无文本：保持原名
+        }
+
+        return chosen;
     }
 
     private static ElementSnapshot ChooseElement(ElementSnapshot rawElement, IReadOnlyList<ElementSnapshot> candidates, int x, int y)

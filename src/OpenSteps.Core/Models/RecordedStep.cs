@@ -174,6 +174,18 @@ public sealed class RecordedStep
 
     public string? ShortcutName { get; set; }
 
+    /// <summary>滚轮方向：Up / Down / Left / Right（以垂直滚动为主）。</summary>
+    public string? ScrollDirection { get; set; }
+
+    /// <summary>滚动格数（一格＝系统滚轮 delta 120），取绝对值，方向另存。</summary>
+    public int ScrollTicks { get; set; }
+
+    /// <summary>按住时长（毫秒）。仅「长按」步骤填写；有移动或滚轮的复合动作不填。</summary>
+    public int? HoldDurationMs { get; set; }
+
+    /// <summary>动作发生时按住的修饰键，如 Ctrl、Ctrl+Shift（无则 null）。</summary>
+    public string? Modifiers { get; set; }
+
     public bool IsSensitiveInput { get; set; }
 
     public string? InputTargetName { get; set; }
