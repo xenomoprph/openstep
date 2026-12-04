@@ -4,7 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
-        Title="步骤记录器" Height="78" MinHeight="78" SizeToContent="Width" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        Title="步骤记录器" Height="81.6" MinHeight="81.6" SizeToContent="Width" UseLayoutRounding="True" SnapsToDevicePixels="True"
         WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
         Background="Transparent" Topmost="True">
     <Window.Resources>
@@ -107,15 +107,15 @@
 
         <Style x:Key="Divider" TargetType="Rectangle">
             <Setter Property="Width" Value="1" />
-            <Setter Property="Height" Value="26" />
+            <Setter Property="Height" Value="25.6" />
             <Setter Property="Fill" Value="#D5E1F4" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
 
         <!--  设计稿图标按钮：54×42 圆角 9，悬停浅灰底  -->
         <Style x:Key="DesignIconButton" TargetType="Button">
-            <Setter Property="Width" Value="43" />
-            <Setter Property="Height" Value="34" />
+            <Setter Property="Width" Value="43.2" />
+            <Setter Property="Height" Value="34.4" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -224,7 +224,7 @@
                 BorderBrush="#D5E1F4"
                 BorderThickness="1"
                 CornerRadius="14"
-                Padding="22,10"
+                Padding="22,9.8"
                 VerticalAlignment="Center">
             <Border.Effect>
                 <DropShadowEffect Color="#4B5B7A" BlurRadius="21" ShadowDepth="0" Opacity="0.4" />
@@ -239,7 +239,7 @@
                         Cursor="SizeAll" VerticalAlignment="Center" Margin="0,0,10.5,0">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="Chrome" Width="32" Height="34" Background="Transparent" CornerRadius="7">
+                            <Border x:Name="Chrome" Width="32" Height="34.4" Background="Transparent" CornerRadius="7">
                                 <Grid>
                                     <Ellipse x:Name="Ring" Width="14" Height="14" Stroke="#D5E1F4" StrokeThickness="1.6" />
                                     <Ellipse x:Name="Dot" Width="4.5" Height="4.5" Fill="#D5E1F4" />
@@ -291,7 +291,7 @@
                         Cursor="Hand" Margin="0,0,10.5,0">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="Chrome" Width="43" Height="34" CornerRadius="7" Background="{TemplateBinding Background}">
+                            <Border x:Name="Chrome" Width="43.2" Height="34.4" CornerRadius="7" Background="{TemplateBinding Background}">
                                 <Ellipse Width="11" Height="11" Fill="White" />
                             </Border>
                             <ControlTemplate.Triggers>
@@ -309,7 +309,7 @@
                         Margin="0,0,10.5,0" Visibility="Collapsed">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="Chrome" Width="43" Height="34" CornerRadius="7" Background="{TemplateBinding Background}">
+                            <Border x:Name="Chrome" Width="43.2" Height="34.4" CornerRadius="7" Background="{TemplateBinding Background}">
                                 <Ellipse Width="11" Height="11" Fill="#FFC24B" />
                             </Border>
                         </ControlTemplate>
@@ -323,7 +323,7 @@
                         Cursor="Hand" Margin="0,0,10.5,0" Visibility="Collapsed">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="Chrome" Width="43" Height="34" CornerRadius="7" Background="{TemplateBinding Background}">
+                            <Border x:Name="Chrome" Width="43.2" Height="34.4" CornerRadius="7" Background="{TemplateBinding Background}">
                                 <Ellipse Width="11" Height="11" Fill="#E24B4A" />
                             </Border>
                             <ControlTemplate.Triggers>
@@ -339,7 +339,7 @@
                 <Button ToolTip="截取一个测试步骤"
                         Click="CaptureTestStep_Click"
                         Style="{StaticResource DesignIconButton}" Margin="0,0,10.5,0">
-                    <Viewbox Stretch="Uniform" Width="43" Height="34"><Canvas Width="54" Height="42">
+                    <Viewbox Stretch="Uniform" Width="43.2" Height="34.4"><Canvas Width="54" Height="42">
                         <Path Fill="#4B5B7A" Data="F0M29 14C29.8885 14 30.6868 14.3863 31.2361 15L32 15C33.6569 15 35 16.3431 35 18L35 25C35 26.6569 33.6569 28 32 28L22 28C20.3431 28 19 26.6569 19 25L19 18C19 16.3431 20.3431 15 22 15L22.7639 15C23.3132 14.3863 24.1115 14 25 14L29 14ZM30.491 15.6669Q30.1916 15.3324 29.8174 15.1657Q29.4456 15 29 15L25 15Q24.5544 15 24.1826 15.1657L24.1826 15.1657Q23.8084 15.3324 23.509 15.6669L23.2109 16L22 16C20.8954 16 20 16.8954 20 18L20 25C20 26.1046 20.8954 27 22 27L32 27C33.1046 27 34 26.1046 34 25L34 18C34 16.8954 33.1046 16 32 16L30.7891 16L30.491 15.6669Z" />
                         <Ellipse Canvas.Left="22.5" Canvas.Top="16.5" Width="9" Height="9" Stroke="#4B5B7A" StrokeThickness="1" />
                     </Canvas></Viewbox>
@@ -349,7 +349,7 @@
                 <Button ToolTip="录制存档"
                         Click="OpenPreviousSession_Click"
                         Style="{StaticResource DesignIconButton}" Margin="0,0,10.5,0">
-                    <Viewbox Stretch="Uniform" Width="43" Height="34"><Canvas Width="54" Height="42">
+                    <Viewbox Stretch="Uniform" Width="43.2" Height="34.4"><Canvas Width="54" Height="42">
                         <Rectangle Canvas.Left="19.5" Canvas.Top="17.5" Width="15" Height="10" RadiusX="2.5" RadiusY="2.5" Stroke="#4B5B7A" StrokeThickness="1" />
                         <Path Fill="#C4C4C4" Data="F0M26.7324 15C26.3866 14.4022 25.7403 14 25 14L22 14C20.8954 14 20 14.8954 20 16L20 17.7639C20.2885 17.5056 20.6274 17.3024 21 17.1707L21 16C21 15.4477 21.4477 15 22 15L25 15C25.1915 15 25.3593 15.0414 25.5034 15.1241C25.6487 15.2075 25.7698 15.3331 25.8668 15.5007L26.1556 16L31 16C31.5523 16 32 16.4477 32 17C32.3506 17 32.6872 17.0602 33 17.1707L33 17C33 15.8954 32.1046 15 31 15L26.7324 15Z" />
                         <Path Fill="#4B5B7A" Data="F0M25 14C25.7403 14 26.3866 14.4022 26.7324 15L31 15C32.1046 15 33 15.8954 33 17L33 17.1707C32.6872 17.0602 32.3506 17 32 17C32 16.4477 31.5523 16 31 16L26.1556 16L25.8668 15.5007Q25.7214 15.2492 25.5034 15.1241Q25.2873 15 25 15L22 15C21.4477 15 21 15.4477 21 16L21 17.1707C20.6274 17.3024 20.2885 17.5056 20 17.7639L20 16C20 14.8954 20.8954 14 22 14L25 14Z" />
@@ -361,7 +361,7 @@
                         ToolTip="点击后按 F1-F12 功能键，或 Ctrl/Alt/Shift 加一个字母"
                         Click="HotkeyButton_Click"
                         Style="{StaticResource DesignIconButton}" Margin="0,0,10.5,0">
-                    <Viewbox Stretch="Uniform" Width="43" Height="34"><Canvas Width="54" Height="42">
+                    <Viewbox Stretch="Uniform" Width="43.2" Height="34.4"><Canvas Width="54" Height="42">
                         <Path Fill="#4B5B7A" Data="F0M19 18C19 16.8646 21 15 22 14.5C22.1913 14.4522 22.7924 14.0001 22.999 14L23 14C24.0078 14 24 14.3889 27 14.3889C30 14.3889 30.0117 14.0081 31 14C31.436 14 31.6476 14.3024 32 14.5C33 15 35 17.0367 35 18L35 25.6667C35 26.9553 33.9255 28 32.6 28L21.4 28C20.0745 28 19 26.9553 19 25.6667L19 18ZM32.0048 15.854Q32.0048 15.7579 32.0024 15.6775Q31.7636 15.4998 31.5528 15.3944C31.5387 15.3874 31.5247 15.38 31.5109 15.3722Q31.3459 15.2797 31.1061 15.1012Q31.0072 15.0276 30.9652 15.0007Q30.7294 15.0085 30.3449 15.0946Q29.0295 15.3889 27 15.3889Q24.9898 15.3889 23.6787 15.0943Q23.3723 15.0255 23.1517 15.0069Q23.0699 15.0524 22.9175 15.1439Q22.6224 15.3211 22.4239 15.4062Q22.2168 15.5122 21.9956 15.6675Q21.9951 15.7101 21.9951 15.7565Q21.9951 15.8345 21.9964 15.9234Q22 16.1806 22 16.3333L22 22.5556Q22 22.8879 22.1357 23.1499Q22.2711 23.4114 22.5418 23.6029Q23.1029 24 24 24L30 24Q30.8971 24 31.4582 23.6029Q31.7289 23.4114 31.8643 23.1499Q32 22.8879 32 22.5556L32 16.3333Q32 16.2137 32.0035 16.0039Q32.0048 15.9247 32.0048 15.854ZM21 16.5424Q20.9288 16.616 20.8565 16.6935Q20 17.6125 20 18L20 23.624L21 22.3796L21 16.5424ZM33 22.3796L34 23.624L34 18Q34 17.7067 33.1328 16.7465Q33.0657 16.6721 33 16.6015L33 22.3796ZM21.2615 23.6506L20 25.2205L20 25.6667Q20 25.9161 20.0841 26.1329Q20.1834 26.389 20.4 26.5996Q20.5888 26.7831 20.8146 26.8825Q21.0814 27 21.4 27L32.6 27Q32.9186 27 33.1854 26.8825L33.1855 26.8825Q33.4113 26.7831 33.6 26.5996Q33.8166 26.389 33.9159 26.1329Q34 25.9161 34 25.6667L34 25.2205L33.3602 24.4243L32.7385 23.6506Q32.4979 24.0922 32.0359 24.4192Q32.0157 24.4335 31.9952 24.4475L31.9919 24.4497L31.9899 24.4511Q31.1813 25 30 25L24 25Q22.8187 25 22.0101 24.4511L22.009 24.4503Q21.9864 24.435 21.9641 24.4192Q21.5021 24.0922 21.2615 23.6506Z" />
                     </Canvas></Viewbox>
                 </Button>
@@ -381,7 +381,7 @@
                 <Button ToolTip="关闭"
                         Click="Close_Click"
                         Style="{StaticResource DesignIconButton}" Margin="0,0,0,0">
-                    <Viewbox Stretch="Uniform" Width="43" Height="34">
+                    <Viewbox Stretch="Uniform" Width="43.2" Height="34.4">
                         <Canvas Width="54" Height="42">
                             <Canvas Width="14" Height="14" Canvas.Left="20" Canvas.Top="14">
                                 <Path Stroke="#4B5B7A" StrokeThickness="1" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M0.5,0.5 L13.5,13.5" />
