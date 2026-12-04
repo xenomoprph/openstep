@@ -369,15 +369,20 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 AllowsTransparency = true,
                 Child = border,
                 // 回调由 WPF 提供气泡真实尺寸（物理像素）：右边缘贴窗口左边缘外侧，纵向以鼠标居中。
+                // 横向以鼠标为中心，纵向贴主界面上边缘外侧（上方优先，空间不足时自动落到下方）。
                 CustomPopupPlacementCallback = (popupSize, targetSize, offset) =>
                 {
                     var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
-                    var mouseY = System.Windows.Input.Mouse.GetPosition(this).Y * dpi.DpiScaleY;
+                    var mouseX = System.Windows.Input.Mouse.GetPosition(this).X * dpi.DpiScaleX;
+                    var x = mouseX - popupSize.Width / 2;
                     return new[]
                     {
                         new System.Windows.Controls.Primitives.CustomPopupPlacement(
-                            new System.Windows.Point(-(popupSize.Width + 10), mouseY - popupSize.Height / 2),
-                            System.Windows.Controls.Primitives.PopupPrimaryAxis.None)
+                            new System.Windows.Point(x, -(popupSize.Height + 8)),
+                            System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal),
+                        new System.Windows.Controls.Primitives.CustomPopupPlacement(
+                            new System.Windows.Point(x, targetSize.Height + 8),
+                            System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal)
                     };
                 }
             };
@@ -415,11 +420,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     /// <summary>鼠标移动时自己判断落在哪个带提示的按钮上，显示贴边气泡（系统提示已禁用）。</summary>
+    private System.Windows.FrameworkElement? _pendingTipHost;
+    private DispatcherTimer? _hoverTipDelayTimer;
+
+    /// <summary>鼠标移动时自己判断落在哪个带提示的按钮上；停留 1 秒后才显示气泡（与原生提示一致）。</summary>
     private void Window_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
         // 改键气泡优先，避免两个气泡重叠
         if (_hotkeyTip?.IsOpen == true)
         {
+            CancelPendingHoverTip();
+            _tipOwner = null;
             if (_hoverTip is not null) _hoverTip.IsOpen = false;
             return;
         }
@@ -427,20 +438,55 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         var host = FindTipHost(e.OriginalSource as System.Windows.DependencyObject);
         if (host is null)
         {
+            CancelPendingHoverTip();
             _tipOwner = null;
             if (_hoverTip is not null) _hoverTip.IsOpen = false;
             return;
         }
-        if (ReferenceEquals(host, _tipOwner))
+        if (ReferenceEquals(host, _tipOwner) || ReferenceEquals(host, _pendingTipHost))
         {
-            return;   // 同一按钮不重复刷新，保持气泡稳定
+            return;   // 同一按钮：已显示或已在等待，不重置计时
         }
-        _tipOwner = host;
-        ShowHoverTip((string)host.ToolTip);
+
+        // 换了按钮：收起旧气泡，重新开始 1 秒等待
+        if (_hoverTip is not null) _hoverTip.IsOpen = false;
+        _tipOwner = null;
+        StartHoverTipDelay(host);
+    }
+
+    private void StartHoverTipDelay(System.Windows.FrameworkElement host)
+    {
+        CancelPendingHoverTip();
+        _pendingTipHost = host;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (!ReferenceEquals(_pendingTipHost, host))
+            {
+                return;
+            }
+            _pendingTipHost = null;
+            if (host.ToolTip is string text && !string.IsNullOrWhiteSpace(text))
+            {
+                _tipOwner = host;
+                ShowHoverTip(text);
+            }
+        };
+        timer.Start();
+        _hoverTipDelayTimer = timer;
+    }
+
+    private void CancelPendingHoverTip()
+    {
+        _hoverTipDelayTimer?.Stop();
+        _hoverTipDelayTimer = null;
+        _pendingTipHost = null;
     }
 
     private void Window_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        CancelPendingHoverTip();
         _tipOwner = null;
         if (_hoverTip is not null) _hoverTip.IsOpen = false;
     }
