@@ -129,7 +129,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             {
                 _hotkeyHook.Hotkey = _settings.Hotkey;
             }
-            HotkeyButton.ToolTip = $"点击修改快捷键，当前 {_settings.Hotkey}";
+            HotkeyButton.ToolTip = $"修改快捷键，当前 {_settings.Hotkey}";
             SyncScreenshotModeCombo();
         }
         finally
@@ -297,9 +297,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         _capturingHotkey = true;
-        // 等待态：持续高亮（点击高亮色），直到用户按下键或取消。
+        // 等待态：持续高亮 + 提示气泡引导用户按键。
         HotkeyButton.Tag = "Capturing";
-        HotkeyButton.ToolTip = "请按键…（F1-F12 或 Ctrl/Alt/Shift 加一个字母）";
+        ShowHotkeyTip("请设置快捷键（F1-F12，或 Ctrl/Alt/Shift 加一个字母）", 0);
 
         var captured = await WaitForNextHotkeyAsync();
         _capturingHotkey = false;
@@ -311,18 +311,58 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             {
                 _hotkeyHook.Hotkey = captured;
             }
-            HotkeyButton.ToolTip = $"点击修改快捷键，当前 {captured}";
-            // 完成态：主题色一闪而过
+            // 完成态：主题色一闪而过 + 结果提示
             HotkeyButton.Tag = "Done";
             await SaveSettingsAsync();
+            ShowHotkeyTip($"已设置快捷键 {captured}", 2000);
             await Task.Delay(180);
             HotkeyButton.Tag = null;
         }
         else
         {
             HotkeyButton.Tag = null;
-            HotkeyButton.ToolTip = $"点击修改快捷键，当前 {_settings.Hotkey}";
+            CloseHotkeyTip();
         }
+    }
+
+    private System.Windows.Controls.ToolTip? _activeHotkeyTip;
+
+    /// <summary>用现有的悬停提示通道主动弹出提示（不额外做弹窗）。autoCloseMs 为 0 表示一直显示。</summary>
+    private void ShowHotkeyTip(string text, int autoCloseMs)
+    {
+        CloseHotkeyTip();
+        var tip = new System.Windows.Controls.ToolTip
+        {
+            Content = text,
+            PlacementTarget = HotkeyButton,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Top,
+            StaysOpen = true
+        };
+        _activeHotkeyTip = tip;
+        HotkeyButton.ToolTip = tip;
+        tip.IsOpen = true;
+
+        if (autoCloseMs > 0)
+        {
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(autoCloseMs) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                CloseHotkeyTip();
+            };
+            timer.Start();
+        }
+    }
+
+    /// <summary>关闭提示气泡，并把悬停文案恢复为当前键位。</summary>
+    private void CloseHotkeyTip()
+    {
+        if (_activeHotkeyTip is not null)
+        {
+            _activeHotkeyTip.IsOpen = false;
+            _activeHotkeyTip = null;
+        }
+        HotkeyButton.ToolTip = $"修改快捷键，当前 {_settings.Hotkey}";
     }
 
     /// <summary>等待用户按下功能键，用短轮询读取按键状态。不设超时——由用户主动取消（再点按钮 / Esc）。</summary>
