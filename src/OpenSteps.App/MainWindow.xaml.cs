@@ -385,8 +385,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                     // 白色实体底板距窗口边缘还有 12 逻辑像素留白（阴影在更外侧），
                     // 气泡要贴底板的实边而不是阴影外缘。
                     var inset = 12 * dpi.DpiScaleY;
-                    // 底板外侧有投影带，气泡要微微盖住它才能做到视觉零间隙。
-                    var overlap = 8;
+                    // 底板外侧有投影带，气泡微盖住最浓的一段（4px）即可视觉无缝，
+                    // 又不至于明显侵入底板。
+                    var overlap = 4;
                     return new[]
                     {
                         // 上方：气泡底边压住底板上沿
