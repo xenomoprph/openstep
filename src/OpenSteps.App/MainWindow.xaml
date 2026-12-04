@@ -141,8 +141,10 @@
 
         <!--  设计稿下拉框：198×42，#fafcff 底 / #d5e1f4 边 / 圆角 10  -->
         <Style x:Key="DesignComboBox" TargetType="ComboBox">
-            <Setter Property="Width" Value="158" />
-            <Setter Property="Height" Value="34" />
+            <!--  尺寸取 158.4 / 34.4：在 125% 缩放（1.25）下正好是 198 / 43 物理像素，
+                  否则底边与左右边框会落在半个像素上被裁剪掉。  -->
+            <Setter Property="Width" Value="158.4" />
+            <Setter Property="Height" Value="34.4" />
             <Setter Property="FontSize" Value="13" />
             <Setter Property="Foreground" Value="#1A2233" />
             <Setter Property="Background" Value="#FAFCFF" />
@@ -199,9 +201,6 @@
                                 <Border Background="White" BorderBrush="#D5E1F4" BorderThickness="1"
                                         CornerRadius="10" MinWidth="{TemplateBinding ActualWidth}"
                                         Padding="4" Margin="0,4,0,0">
-                                    <Border.Effect>
-                                        <DropShadowEffect Color="#1F2937" BlurRadius="14" ShadowDepth="2" Opacity="0.12" />
-                                    </Border.Effect>
                                     <ScrollViewer>
                                         <ItemsPresenter />
                                     </ScrollViewer>
