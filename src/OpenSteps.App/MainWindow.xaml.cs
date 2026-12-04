@@ -966,12 +966,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         await Task.Delay(250);
         ApplyFocusedInputTarget(step);
-        await RefreshStepScreenshotAsync(step, "key", drawHighlight: false);
+        await RefreshStepScreenshotAsync(step, "key", ScreenshotMarker.Keyboard);
         RefreshStepViews();
         UpdateSessionSummary();
     }
 
-    private async Task RefreshStepScreenshotAsync(RecordedStep step, string suffix, bool drawHighlight)
+    private async Task RefreshStepScreenshotAsync(RecordedStep step, string suffix, ScreenshotMarker marker)
     {
         if (step.IsSensitiveInput)
         {
@@ -986,9 +986,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             captureY = bounds.Y + bounds.Height / 2;
         }
 
+        // 键盘动作：蓝圈要标"鼠标此刻真实停在哪"，因此用光标实际坐标而不是元素中心。
+        if (marker == ScreenshotMarker.Keyboard)
+        {
+            var cursor = System.Windows.Forms.Cursor.Position;
+            captureX = cursor.X;
+            captureY = cursor.Y;
+        }
+
         try
         {
-            var screenshot = await _screenshotService.CaptureAsync(GetSessionImagesDirectory(), $"step-{step.Index:000}-{suffix}.png", captureX, captureY, ScreenshotMode, drawHighlight);
+            var screenshot = await _screenshotService.CaptureAsync(GetSessionImagesDirectory(), $"step-{step.Index:000}-{suffix}.png", captureX, captureY, ScreenshotMode, marker);
             ApplyScreenshotResult(step, screenshot);
             step.ScreenshotCaptured = true;
         }
@@ -1004,7 +1012,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _typingTimer.Stop();
         if (_pendingTypingStep is { } step)
         {
-            await RefreshStepScreenshotAsync(step, "text", drawHighlight: false);
+            await RefreshStepScreenshotAsync(step, "text", ScreenshotMarker.Keyboard);
         }
 
         _pendingTypingStep = null;

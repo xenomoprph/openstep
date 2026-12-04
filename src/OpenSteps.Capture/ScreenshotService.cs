@@ -20,12 +20,12 @@ public sealed class ScreenshotService
 
     public Task<string> CaptureVirtualDesktopAsync(string sessionDirectory, int stepIndex, int clickX, int clickY, CancellationToken cancellationToken = default)
     {
-        return CaptureVirtualDesktopAsync(sessionDirectory, $"step-{stepIndex:000}.png", clickX, clickY, drawHighlight: true, cancellationToken);
+        return CaptureVirtualDesktopAsync(sessionDirectory, $"step-{stepIndex:000}.png", clickX, clickY, ScreenshotMarker.Pointer, cancellationToken);
     }
 
-    public async Task<string> CaptureVirtualDesktopAsync(string sessionDirectory, string fileName, int clickX, int clickY, bool drawHighlight = true, CancellationToken cancellationToken = default)
+    public async Task<string> CaptureVirtualDesktopAsync(string sessionDirectory, string fileName, int clickX, int clickY, ScreenshotMarker marker = ScreenshotMarker.Pointer, CancellationToken cancellationToken = default)
     {
-        var result = await CaptureAsync(sessionDirectory, fileName, clickX, clickY, ScreenshotCaptureMode.FullVirtualDesktop, drawHighlight, cancellationToken);
+        var result = await CaptureAsync(sessionDirectory, fileName, clickX, clickY, ScreenshotCaptureMode.FullVirtualDesktop, marker, cancellationToken);
         return result.FilePath;
     }
 
@@ -35,10 +35,10 @@ public sealed class ScreenshotService
         int clickX,
         int clickY,
         ScreenshotMode requestedMode,
-        bool drawHighlight = true,
+        ScreenshotMarker marker = ScreenshotMarker.Pointer,
         CancellationToken cancellationToken = default)
     {
-        return CaptureAsync(sessionDirectory, $"step-{stepIndex:000}.png", clickX, clickY, requestedMode, drawHighlight, cancellationToken);
+        return CaptureAsync(sessionDirectory, $"step-{stepIndex:000}.png", clickX, clickY, requestedMode, marker, cancellationToken);
     }
 
     public Task<ScreenshotCaptureResult> CaptureAsync(
@@ -48,10 +48,10 @@ public sealed class ScreenshotService
         int clickY,
         ScreenshotMode requestedMode,
         IntPtr targetHwnd,
-        bool drawHighlight = true,
+        ScreenshotMarker marker = ScreenshotMarker.Pointer,
         CancellationToken cancellationToken = default)
     {
-        return CaptureAsync(sessionDirectory, $"step-{stepIndex:000}.png", clickX, clickY, requestedMode, targetHwnd, drawHighlight, cancellationToken);
+        return CaptureAsync(sessionDirectory, $"step-{stepIndex:000}.png", clickX, clickY, requestedMode, targetHwnd, marker, cancellationToken);
     }
 
     public Task<ScreenshotCaptureResult> CaptureAsync(
@@ -60,10 +60,10 @@ public sealed class ScreenshotService
         int clickX,
         int clickY,
         ScreenshotMode requestedMode,
-        bool drawHighlight = true,
+        ScreenshotMarker marker = ScreenshotMarker.Pointer,
         CancellationToken cancellationToken = default)
     {
-        return CaptureAsync(sessionDirectory, fileName, clickX, clickY, requestedMode, IntPtr.Zero, drawHighlight, cancellationToken);
+        return CaptureAsync(sessionDirectory, fileName, clickX, clickY, requestedMode, IntPtr.Zero, marker, cancellationToken);
     }
 
     public Task<ScreenshotCaptureResult> CaptureAsync(
@@ -73,7 +73,7 @@ public sealed class ScreenshotService
         int clickY,
         ScreenshotMode requestedMode,
         IntPtr targetHwnd,
-        bool drawHighlight = true,
+        ScreenshotMarker marker = ScreenshotMarker.Pointer,
         CancellationToken cancellationToken = default)
     {
         return Task.Run(() =>
@@ -85,16 +85,16 @@ public sealed class ScreenshotService
             {
                 try
                 {
-                    return CaptureActiveWindow(sessionDirectory, fileName, clickX, clickY, targetHwnd, drawHighlight, cancellationToken);
+                    return CaptureActiveWindow(sessionDirectory, fileName, clickX, clickY, targetHwnd, marker, cancellationToken);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Runtime.InteropServices.ExternalException or ArgumentException)
                 {
-                    var fullDesktop = CaptureFullDesktop(sessionDirectory, fileName, clickX, clickY, drawHighlight, cancellationToken);
+                    var fullDesktop = CaptureFullDesktop(sessionDirectory, fileName, clickX, clickY, marker, cancellationToken);
                     return ScreenshotFallbackFactory.WithFallbackMetadata(fullDesktop, requestedMode, ex.Message);
                 }
             }
 
-            return CaptureFullDesktop(sessionDirectory, fileName, clickX, clickY, drawHighlight, cancellationToken);
+            return CaptureFullDesktop(sessionDirectory, fileName, clickX, clickY, marker, cancellationToken);
         }, cancellationToken);
     }
 
@@ -104,10 +104,10 @@ public sealed class ScreenshotService
         int clickX,
         int clickY,
         ScreenshotCaptureMode captureMode = ScreenshotCaptureMode.MonitorContainingClick,
-        bool drawHighlight = true,
+        ScreenshotMarker marker = ScreenshotMarker.Pointer,
         CancellationToken cancellationToken = default)
     {
-        return CaptureAsync(sessionDirectory, $"step-{stepIndex:000}.png", clickX, clickY, captureMode, drawHighlight, cancellationToken);
+        return CaptureAsync(sessionDirectory, $"step-{stepIndex:000}.png", clickX, clickY, captureMode, marker, cancellationToken);
     }
 
     public Task<ScreenshotCaptureResult> CaptureAsync(
@@ -116,14 +116,14 @@ public sealed class ScreenshotService
         int clickX,
         int clickY,
         ScreenshotCaptureMode captureMode,
-        bool drawHighlight = true,
+        ScreenshotMarker marker = ScreenshotMarker.Pointer,
         CancellationToken cancellationToken = default)
     {
         return Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             Directory.CreateDirectory(sessionDirectory);
-            return CaptureLegacy(sessionDirectory, fileName, clickX, clickY, captureMode, drawHighlight, cancellationToken);
+            return CaptureLegacy(sessionDirectory, fileName, clickX, clickY, captureMode, marker, cancellationToken);
         }, cancellationToken);
     }
 
@@ -133,7 +133,7 @@ public sealed class ScreenshotService
         int clickX,
         int clickY,
         IntPtr targetHwnd,
-        bool drawHighlight,
+        ScreenshotMarker marker,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -150,9 +150,9 @@ public sealed class ScreenshotService
         using (var graphics = Graphics.FromImage(bitmap))
         {
             graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, captureBounds.Size, CopyPixelOperation.SourceCopy);
-            if (drawHighlight && highlightInside)
+            if (marker != ScreenshotMarker.None && highlightInside)
             {
-                DrawClickHighlight(graphics, highlightX, highlightY);
+                DrawMarker(graphics, highlightX, highlightY, marker);
             }
         }
 
@@ -189,10 +189,10 @@ public sealed class ScreenshotService
         string fileName,
         int clickX,
         int clickY,
-        bool drawHighlight,
+        ScreenshotMarker marker,
         CancellationToken cancellationToken)
     {
-        return CaptureLegacy(sessionDirectory, fileName, clickX, clickY, ScreenshotCaptureMode.FullVirtualDesktop, drawHighlight, cancellationToken);
+        return CaptureLegacy(sessionDirectory, fileName, clickX, clickY, ScreenshotCaptureMode.FullVirtualDesktop, marker, cancellationToken);
     }
 
     private ScreenshotCaptureResult CaptureLegacy(
@@ -201,7 +201,7 @@ public sealed class ScreenshotService
         int clickX,
         int clickY,
         ScreenshotCaptureMode captureMode,
-        bool drawHighlight,
+        ScreenshotMarker marker,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -218,9 +218,9 @@ public sealed class ScreenshotService
         using (var graphics = Graphics.FromImage(bitmap))
         {
             graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
-            if (drawHighlight && highlightInside)
+            if (marker != ScreenshotMarker.None && highlightInside)
             {
-                DrawClickHighlight(graphics, localClickX, localClickY);
+                DrawMarker(graphics, localClickX, localClickY, marker);
             }
         }
 
@@ -261,11 +261,29 @@ public sealed class ScreenshotService
         return Rectangle.FromLTRB(monitor.BoundsLeft, monitor.BoundsTop, monitor.BoundsRight, monitor.BoundsBottom);
     }
 
-    private static void DrawClickHighlight(Graphics graphics, int x, int y)
+    /// <summary>
+    /// 画鼠标位置标记：红圈＝本步有鼠标动作；蓝圈＝本步是键盘动作（鼠标没动，仅标出位置）。
+    /// 蓝圈略细、偏淡，便于和红圈一眼区分。
+    /// </summary>
+    private static void DrawMarker(Graphics graphics, int x, int y, ScreenshotMarker marker)
     {
+        if (marker == ScreenshotMarker.None)
+        {
+            return;
+        }
+
+        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+        if (marker == ScreenshotMarker.Keyboard)
+        {
+            const int keyboardRadius = 20;
+            using var bluePen = new Pen(Color.FromArgb(210, 40, 110, 225), 4);
+            graphics.DrawEllipse(bluePen, x - keyboardRadius, y - keyboardRadius, keyboardRadius * 2, keyboardRadius * 2);
+            return;
+        }
+
         const int radius = 22;
         using var pen = new Pen(Color.FromArgb(230, 220, 30, 30), 5);
-        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         graphics.DrawEllipse(pen, x - radius, y - radius, radius * 2, radius * 2);
     }
 }
