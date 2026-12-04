@@ -195,8 +195,7 @@
                             </ToggleButton>
                             <!--  弹层：Padding 提供高亮项的内缩（与原版一致），阴影同原版  -->
                             <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"
-                                   AllowsTransparency="True" Focusable="False" PopupAnimation="Fade"
-                                   Opened="ComboBoxPopup_Opened">
+                                   AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
                                 <Border Background="White" BorderBrush="#D5E1F4" BorderThickness="1"
                                         CornerRadius="10" MinWidth="{TemplateBinding ActualWidth}"
                                         Padding="4" Margin="0,4,0,0">

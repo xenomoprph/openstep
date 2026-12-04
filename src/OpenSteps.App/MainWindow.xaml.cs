@@ -153,22 +153,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         await StartRecordingAsync();
     }
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool SetWindowPos(System.IntPtr hWnd, System.IntPtr after, int x, int y, int cx, int cy, uint flags);
-    private static readonly System.IntPtr TopmostFlag = new System.IntPtr(-1);
-
-    /// <summary>工具栏是 Topmost 窗口，弹出的下拉菜单默认会被压在它后面——打开瞬间把菜单窗口也置顶。</summary>
-    private void ComboBoxPopup_Opened(object? sender, EventArgs e)
-    {
-        if (sender is System.Windows.Controls.Primitives.Popup popup
-            && popup.Child is System.Windows.FrameworkElement child
-            && System.Windows.PresentationSource.FromVisual(child) is System.Windows.Interop.HwndSource source)
-        {
-            // SWP_NOMOVE(0x2) | SWP_NOSIZE(0x1) | SWP_NOACTIVATE(0x10)
-            SetWindowPos(source.Handle, TopmostFlag, 0, 0, 0, 0, 0x13);
-        }
-    }
-
     private void MoveControl_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         // DragMove 是模态循环，模板触发器在其中不渲染，
@@ -193,28 +177,25 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             dot.Fill = pressed;
         }
-        // 关键：把 DragMove 推迟到本事件处理器返回之后（Background 优先级，低于渲染）。
-        // 处理器先返回 → WPF 提交本帧渲染（变色立即可见）→ 再进入拖动模态循环。
-        // 直接在本处理器里调 DragMove，渲染帧会被模态循环压住，
-        // 表现为"按下不拖就不变色、一拖就变色"。
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+        // 先等本帧渲染提交：Render 优先级高于 Loaded，Invoke(Loaded) 会先把渲染帧跑完，
+        // 之后变色的画面已经呈现。随后必须**同步**调用 DragMove——异步执行时鼠标按下
+        // 事件已结束、捕获已释放，窗口根本拖不动。
+        Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() => { }));
+        try
         {
-            try
-            {
-                DragMove();
-            }
-            catch
-            {
-            }
-            if (ring is not null)
-            {
-                ring.Stroke = normal;
-            }
-            if (dot is not null)
-            {
-                dot.Fill = normal;
-            }
-        }));
+            DragMove();
+        }
+        catch
+        {
+        }
+        if (ring is not null)
+        {
+            ring.Stroke = normal;
+        }
+        if (dot is not null)
+        {
+            dot.Fill = normal;
+        }
     }
 
     private void Close_Click(object sender, RoutedEventArgs e)
