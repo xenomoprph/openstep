@@ -14,8 +14,20 @@ public partial class SessionEditorWindow : Window
     private RecordedStep? _hoverCandidate;
     private DateTime _hoverSince;
     // 关闭查看器时鼠标停留的那张缩略图（按数据对象记录，控件重建不影响判断）
-    private RecordedStep? _suppressHoverStep;
     private bool _suppressNextPoll;
+
+    /// <summary>
+    /// 悬停触发资格（武装态）：鼠标必须先在缩略图之外（被判定为"不在任何图上"）才允许触发。
+    /// 这样三类误触发全部挡住：① 编辑器刚打开时鼠标恰好停在图上
+    /// ② 查看器刚关闭、鼠标仍在原图上 ③ 任何窗口开关导致的假事件。
+    /// </summary>
+    private bool _hoverArmed;
+
+    /// <summary>
+    /// 窗口打开时刻。用于挡住"双击存档卡片打开编辑器"时，
+    /// 第二次点击的抬起落在新窗口缩略图上被误判为单击的情况。
+    /// </summary>
+    private DateTime _openedAt;
     private bool _updatingTitle;
 
     public SessionEditorWindow(MainWindow controller)
@@ -32,7 +44,9 @@ public partial class SessionEditorWindow : Window
         // "退出后立刻重弹"。轮询只看"鼠标此刻在哪、停留多久"，免疫事件时序。
         _hoverPoll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _hoverPoll.Tick += HoverPoll_Tick;
+        _hoverPoll.Start();   // ⚠️ 必须启动：此前漏了这一行，导致巡检从未运行、悬停完全失效
         InitializeComponent();
+        _openedAt = DateTime.UtcNow;
         DataContext = controller;
         Closing += SessionEditorWindow_Closing;
     }
@@ -80,39 +94,37 @@ public partial class SessionEditorWindow : Window
         await _controller.ExportMarkdownFromEditorAsync();
     }
 
-    /// <summary>每 100ms 判定一次：鼠标在哪张缩略图上、停留了多久、是否需要抑制。</summary>
+    /// <summary>每 100ms 判定一次：鼠标在哪张缩略图上、停留了多久、是否已有触发资格。</summary>
     private void HoverPoll_Tick(object? sender, EventArgs e)
     {
-        // 查看器开着时不做任何判定（避免在覆盖期间累积候选）。
+        // 第一段：查看器开着时只认窗口状态，鼠标判定一律暂停。
         if (ScreenshotViewerWindow.IsOpen)
         {
             _hoverCandidate = null;
+            _hoverArmed = false;
             return;
         }
 
-        // 刚关闭查看器：等这一轮（窗口已彻底消失）再确定要抑制哪张图。
+        // 第二段：窗口刚关闭 → 做一次"交接判定"，据此刻鼠标位置决定是否恢复触发资格。
         if (_suppressNextPoll)
         {
             _suppressNextPoll = false;
-            _suppressHoverStep = GetStepUnderMouse();
             _hoverCandidate = null;
+            _hoverArmed = GetStepUnderMouse() is null;   // 鼠标不在图上 ⇒ 恢复资格；仍在图上 ⇒ 保持刹车
             return;
         }
 
         var step = GetStepUnderMouse();
         if (step is null)
         {
+            // 鼠标离开所有缩略图 ⇒ 恢复触发资格（下次进入即走正常悬停）
+            _hoverArmed = true;
             _hoverCandidate = null;
             return;
         }
 
-        // 抑制解除的唯一条件：鼠标已经不在被抑制的那张图上了。
-        if (_suppressHoverStep is not null && !ReferenceEquals(step, _suppressHoverStep))
-        {
-            _suppressHoverStep = null;
-        }
-
-        if (ReferenceEquals(step, _suppressHoverStep))
+        // 仍在同一张图上且尚未恢复资格 ⇒ 不触发（这就是"退出后不重弹"的实现点）
+        if (!_hoverArmed)
         {
             _hoverCandidate = null;
             return;
@@ -128,11 +140,38 @@ public partial class SessionEditorWindow : Window
         if ((DateTime.UtcNow - _hoverSince).TotalMilliseconds >= HoverDelayMs)
         {
             _hoverCandidate = null;
+            _hoverArmed = false;
             _controller.ViewScreenshotByStep(step, OnViewerClosed);
         }
     }
 
     private const double HoverDelayMs = 400;
+
+    /// <summary>
+    /// 单击缩略图：明确要查看，立即打开（不等悬停延迟），并清掉刹车。
+    /// 这是"退出后鼠标仍在图上"时唯一能再次打开的入口。
+    /// </summary>
+    private void ScreenshotThumb_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (ScreenshotViewerWindow.IsOpen)
+        {
+            return;
+        }
+        // 防抖：窗口刚打开的瞬间收到点击＝跨窗口误击中（双击存档卡片的尾巴），忽略。
+        if ((DateTime.UtcNow - _openedAt).TotalMilliseconds < 500)
+        {
+            return;
+        }
+        if ((sender as FrameworkElement)?.DataContext is not RecordedStep step)
+        {
+            return;
+        }
+
+        _hoverCandidate = null;
+        _hoverArmed = false;
+        _controller.ViewScreenshotByStep(step, OnViewerClosed);
+        e.Handled = true;
+    }
 
     /// <summary>查看器关闭（Esc / 右键 / 点遮罩 / 任何方式）：下一个轮询再抑制鼠标下的那张图。</summary>
     private void OnViewerClosed()
@@ -141,13 +180,19 @@ public partial class SessionEditorWindow : Window
         _hoverCandidate = null;
     }
 
-    /// <summary>沿视觉树向上找鼠标所在元素的数据对象（控件重建不影响这个判断）。</summary>
+    /// <summary>
+    /// 鼠标是否正停在某张截图缩略图上——只认带 Tag="ScreenshotThumb" 的那个边框。
+    /// 不能只认"DataContext 是步骤"：整张步骤卡片（含标题、按钮、正文）的数据对象都是步骤，
+    /// 那样鼠标停在卡片文字区也会被判成"在图上"，导致误触发。
+    /// </summary>
     private static RecordedStep? GetStepUnderMouse()
     {
         var dep = System.Windows.Input.Mouse.DirectlyOver as System.Windows.DependencyObject;
         while (dep is not null)
         {
-            if (dep is System.Windows.FrameworkElement fe && fe.DataContext is RecordedStep step)
+            if (dep is System.Windows.FrameworkElement fe
+                && fe.Tag as string == "ScreenshotThumb"
+                && fe.DataContext is RecordedStep step)
             {
                 return step;
             }

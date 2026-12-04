@@ -258,7 +258,10 @@
                                                     CornerRadius="10"
                                                     ClipToBounds="True"
                                                     HorizontalAlignment="Left"
-                                                    VerticalAlignment="Top">
+                                                    VerticalAlignment="Top"
+                                                    Cursor="Hand"
+                                                    Tag="ScreenshotThumb"
+                                                    MouseLeftButtonUp="ScreenshotThumb_MouseLeftButtonUp">
                                                 <Grid>
                                                     <Image Source="{Binding EffectiveScreenshotPath, Converter={StaticResource FileImageConverter}}"
                                                            Stretch="Uniform"
