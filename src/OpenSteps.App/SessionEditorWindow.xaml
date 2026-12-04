@@ -42,7 +42,7 @@
 
                 <Button Grid.Column="0"
                         Content="&#xE72B;"
-                        ToolTip="返回录制器"
+                        ToolTip="返回录制存档"
                         Click="BackToRecorder_Click"
                         Style="{StaticResource IconButton}"
                         Width="36" Height="36"
@@ -261,7 +261,9 @@
                                                     VerticalAlignment="Top">
                                                 <Grid>
                                                     <Image Source="{Binding EffectiveScreenshotPath, Converter={StaticResource FileImageConverter}}"
-                                                           Stretch="Uniform" />
+                                                           Stretch="Uniform"
+                                                           MouseEnter="ScreenshotThumb_MouseEnter"
+                                                           MouseLeave="ScreenshotThumb_MouseLeave" />
 
                                                     <!--  Redacted badge  -->
                                                     <Border HorizontalAlignment="Left"
@@ -295,14 +297,6 @@
                                                         </StackPanel>
                                                     </Border>
 
-                                                    <Button Content="&#xE890;"
-                                                            ToolTip="查看截图"
-                                                            Click="ViewScreenshot_Click"
-                                                            Style="{StaticResource IconButton}"
-                                                            Background="#CCFFFFFF"
-                                                            HorizontalAlignment="Right"
-                                                            VerticalAlignment="Bottom"
-                                                            Margin="0,0,10,10" />
                                                 </Grid>
                                             </Border>
 

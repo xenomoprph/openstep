@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using OpenSteps.Core.Models;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -9,6 +10,10 @@ public partial class SessionEditorWindow : Window
 {
     private readonly MainWindow _controller;
     private readonly DispatcherTimer _autosaveTimer;
+    private readonly DispatcherTimer _hoverTimer;
+    private object? _hoverTarget;
+    // 关闭查看器时鼠标停留的那张缩略图（按数据对象记录，控件重建不影响判断）
+    private RecordedStep? _suppressHoverStep;
     private bool _updatingTitle;
 
     public SessionEditorWindow(MainWindow controller)
@@ -20,6 +25,8 @@ public partial class SessionEditorWindow : Window
             _autosaveTimer.Stop();
             await _controller.AutosaveSessionFromEditorAsync();
         };
+        _hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _hoverTimer.Tick += HoverTimer_Tick;
         InitializeComponent();
         DataContext = controller;
         Closing += SessionEditorWindow_Closing;
@@ -50,7 +57,7 @@ public partial class SessionEditorWindow : Window
 
     private async void BackToRecorder_Click(object sender, RoutedEventArgs e)
     {
-        await _controller.ReturnToRecorderFromEditorAsync();
+        await _controller.BackToSavedSessionsFromEditorAsync();
     }
 
     private async void RecordMore_Click(object sender, RoutedEventArgs e)
@@ -68,9 +75,73 @@ public partial class SessionEditorWindow : Window
         await _controller.ExportMarkdownFromEditorAsync();
     }
 
-    private void ViewScreenshot_Click(object sender, RoutedEventArgs e)
+    private void ScreenshotThumb_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        _controller.ViewScreenshotFromEditor(sender);
+        // 查看器开着时的一切进入事件都是假事件（覆盖/控件重建所致），一律不触发。
+        if (ScreenshotViewerWindow.IsOpen)
+        {
+            return;
+        }
+        // 刚关闭查看器且鼠标仍停留的那张图处于抑制态，
+        // 必须等它真正被 MouseLeave 解除后才能再次触发。
+        if (sender is FrameworkElement fe && fe.DataContext == _suppressHoverStep)
+        {
+            return;
+        }
+        _hoverTarget = sender;
+        _hoverTimer.Stop();
+        _hoverTimer.Start();
+    }
+
+    private void ScreenshotThumb_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        _hoverTimer.Stop();
+        _hoverTarget = null;
+        // 延迟一帧再评估鼠标位置——此刻命中测试可能正处于控件重建/窗口开关的过渡期。
+        // 等系统稳定后：鼠标确实不在被抑制的那张图上，才解除抑制。
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+        {
+            if (GetStepUnderMouse() != _suppressHoverStep)
+            {
+                _suppressHoverStep = null;
+            }
+        }));
+    }
+
+    private void HoverTimer_Tick(object? sender, EventArgs e)
+    {
+        _hoverTimer.Stop();
+        var target = _hoverTarget;
+        _hoverTarget = null;
+        if (target is null || ScreenshotViewerWindow.IsOpen)
+        {
+            return;
+        }
+        _controller.ViewScreenshotFromEditor(target, OnViewerClosed);
+    }
+
+    /// <summary>查看器关闭后延迟一帧：鼠标停在哪张图上，就抑制哪张，防止退出即重弹。</summary>
+    private void OnViewerClosed()
+    {
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+        {
+            _suppressHoverStep = GetStepUnderMouse();
+        }));
+    }
+
+    /// <summary>沿视觉树向上找鼠标所在元素的数据对象（控件重建不影响这个判断）。</summary>
+    private static RecordedStep? GetStepUnderMouse()
+    {
+        var dep = System.Windows.Input.Mouse.DirectlyOver as System.Windows.DependencyObject;
+        while (dep is not null)
+        {
+            if (dep is System.Windows.FrameworkElement fe && fe.DataContext is RecordedStep step)
+            {
+                return step;
+            }
+            dep = System.Windows.Media.VisualTreeHelper.GetParent(dep);
+        }
+        return null;
     }
 
     private async void EditScreenshot_Click(object sender, RoutedEventArgs e)

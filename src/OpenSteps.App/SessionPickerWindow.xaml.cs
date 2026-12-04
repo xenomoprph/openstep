@@ -96,7 +96,7 @@ public partial class SessionPickerWindow : Window, INotifyPropertyChanged
         }
 
         var result = WinForms.MessageBox.Show(
-            $"确定删除“{summary.Title}”吗？\n\n这会从本机删除已保存的录制文件夹，且无法恢复。",
+            $"确定删除“{summary.Title}”吗？\n\n这会从本机删除该存档文件夹，且无法恢复。",
             "删除确认",
             WinForms.MessageBoxButtons.YesNo,
             WinForms.MessageBoxIcon.Warning);

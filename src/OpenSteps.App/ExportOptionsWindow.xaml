@@ -18,7 +18,7 @@
                     <TextBlock Text="生成文档"
                                Style="{StaticResource DisplayText}"
                                FontSize="20" />
-                    <TextBlock Text="选择要生成的指南文件。截图会一并放在 /images 文件夹里。"
+                    <TextBlock Text="选择要生成的文档文件。截图会一并放在 /images 文件夹里。"
                                Style="{StaticResource SubtleText}"
                                TextWrapping="Wrap"
                                Margin="0,6,0,18" />

@@ -127,7 +127,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             {
                 _hotkeyHook.Hotkey = _settings.Hotkey;
             }
-            HotkeyButton.Content = _settings.Hotkey;
+            HotkeyButton.ToolTip = $"当前快捷键 {_settings.Hotkey}，点击后按新键修改";
             SyncScreenshotModeCombo();
         }
         finally
@@ -153,15 +153,68 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         await StartRecordingAsync();
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetWindowPos(System.IntPtr hWnd, System.IntPtr after, int x, int y, int cx, int cy, uint flags);
+    private static readonly System.IntPtr TopmostFlag = new System.IntPtr(-1);
+
+    /// <summary>工具栏是 Topmost 窗口，弹出的下拉菜单默认会被压在它后面——打开瞬间把菜单窗口也置顶。</summary>
+    private void ComboBoxPopup_Opened(object? sender, EventArgs e)
+    {
+        if (sender is System.Windows.Controls.Primitives.Popup popup
+            && popup.Child is System.Windows.FrameworkElement child
+            && System.Windows.PresentationSource.FromVisual(child) is System.Windows.Interop.HwndSource source)
+        {
+            // SWP_NOMOVE(0x2) | SWP_NOSIZE(0x1) | SWP_NOACTIVATE(0x10)
+            SetWindowPos(source.Handle, TopmostFlag, 0, 0, 0, 0, 0x13);
+        }
+    }
+
     private void MoveControl_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        try
+        // DragMove 是模态循环，模板触发器在其中不渲染，
+        // 因此按住变色在这里手动做：按下变深，拖动结束恢复。
+        System.Windows.Shapes.Ellipse? ring = null;
+        System.Windows.Shapes.Ellipse? dot = null;
+        if (sender is System.Windows.Controls.Button btn)
         {
-            DragMove();
+            btn.ApplyTemplate();
+            ring = btn.Template?.FindName("Ring", btn) as System.Windows.Shapes.Ellipse;
+            dot = btn.Template?.FindName("Dot", btn) as System.Windows.Shapes.Ellipse;
         }
-        catch
+        var pressed = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x1A, 0x22, 0x33));
+        var normal = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xD5, 0xE1, 0xF4));
+        pressed.Freeze();
+        normal.Freeze();
+        if (ring is not null)
         {
+            ring.Stroke = pressed;
         }
+        if (dot is not null)
+        {
+            dot.Fill = pressed;
+        }
+        // 关键：把 DragMove 推迟到本事件处理器返回之后（Background 优先级，低于渲染）。
+        // 处理器先返回 → WPF 提交本帧渲染（变色立即可见）→ 再进入拖动模态循环。
+        // 直接在本处理器里调 DragMove，渲染帧会被模态循环压住，
+        // 表现为"按下不拖就不变色、一拖就变色"。
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+        {
+            try
+            {
+                DragMove();
+            }
+            catch
+            {
+            }
+            if (ring is not null)
+            {
+                ring.Stroke = normal;
+            }
+            if (dot is not null)
+            {
+                dot.Fill = normal;
+            }
+        }));
     }
 
     private void Close_Click(object sender, RoutedEventArgs e)
@@ -259,8 +312,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         _capturingHotkey = true;
-        HotkeyButton.Content = "请按键…";
-        HotkeyButton.ToolTip = "现在按 F1-F12，或按住 Ctrl/Alt/Shift 再按一个字母";
+        HotkeyButton.ToolTip = "请按键…（F1-F12 或 Ctrl/Alt/Shift 加一个字母）";
 
         var captured = await WaitForNextHotkeyAsync();
         _capturingHotkey = false;
@@ -272,15 +324,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             {
                 _hotkeyHook.Hotkey = captured;
             }
-            HotkeyButton.Content = captured;
+            HotkeyButton.ToolTip = $"当前快捷键 {captured}，点击后按新键修改";
             await SaveSettingsAsync();
         }
         else
         {
-            HotkeyButton.Content = _settings.Hotkey;
+            HotkeyButton.ToolTip = $"当前快捷键 {_settings.Hotkey}，点击后按新键修改";
         }
 
-        HotkeyButton.ToolTip = "点击后按 F1-F12 功能键，或 Ctrl/Alt/Shift 加一个字母";
     }
 
     /// <summary>等待用户按下任意键，用短轮询读取修饰键，拼成组合键文本。</summary>
@@ -811,7 +862,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            WinForms.MessageBox.Show($"无法打开已保存的录制：\n{ex.Message}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
+            WinForms.MessageBox.Show($"无法打开录制存档：\n{ex.Message}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
         }
     }
 
@@ -1000,7 +1051,21 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
-    internal void ViewScreenshotFromEditor(object sender)
+    /// <summary>记录查看器相关异常，便于事后定位，同时不让异常冒泡导致进程崩溃。</summary>
+    internal static void LogViewerCrash(Exception ex)
+    {
+        try
+        {
+            var path = Path.Combine(Path.GetTempPath(), "opensteps_viewer_error.txt");
+            File.AppendAllText(path, $"{DateTimeOffset.Now:O}\n{ex}\n\n");
+        }
+        catch
+        {
+            // 日志写不进去也不能影响主流程。
+        }
+    }
+
+    internal void ViewScreenshotFromEditor(object sender, Action? onClosed = null)
     {
         if ((sender as FrameworkElement)?.DataContext is not RecordedStep step
             || string.IsNullOrWhiteSpace(step.EffectiveScreenshotPath)
@@ -1009,34 +1074,21 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
         }
 
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.UriSource = new Uri(step.EffectiveScreenshotPath, UriKind.Absolute);
-        image.EndInit();
-        image.Freeze();
-
-        var preview = new Window
+        try
         {
-            Title = $"第 {step.Index} 步截图",
-            Owner = _editorWindow,
-            Width = Math.Min(1200, SystemParameters.WorkArea.Width * 0.9),
-            Height = Math.Min(800, SystemParameters.WorkArea.Height * 0.9),
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = System.Windows.Media.Brushes.Black,
-            Content = new ScrollViewer
-            {
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = new System.Windows.Controls.Image
-                {
-                    Source = image,
-                    Stretch = System.Windows.Media.Stretch.None
-                }
-            }
-        };
-
-        preview.ShowDialog();
+            var preview = new ScreenshotViewerWindow(
+                step.EffectiveScreenshotPath,
+                step.Index,
+                (Window?)_editorWindow ?? this);
+            // 非模态显示：悬停触发时若用 ShowDialog，计时器回调里启动模态循环
+            // 会与编辑器的鼠标事件重入，是崩溃高发点。Show() 没有这个问题。
+            preview.Closed += (_, _) => onClosed?.Invoke();
+            preview.Show();
+        }
+        catch (Exception ex)
+        {
+            LogViewerCrash(ex);
+        }
     }
 
     internal async Task EditScreenshotFromEditorAsync(object sender)
@@ -1260,6 +1312,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _session.Title = title;
     }
 
+    /// <summary>从编辑器返回录制存档列表（而不是回到录制器工具栏）。</summary>
+    internal async Task BackToSavedSessionsFromEditorAsync()
+    {
+        await SaveSessionAsync(showMessage: false);
+        _editorWindow?.Hide();
+        await ShowSessionPickerAsync();
+    }
+
     internal async Task ReturnToRecorderFromEditorAsync()
     {
         await SaveSessionAsync(showMessage: false);
@@ -1280,6 +1340,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
+        try
+        {
+            var stack = Environment.StackTrace;
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_close_trace.txt"),
+                $"{DateTimeOffset.Now:O} 窗口被关闭，调用栈：\n{stack}\n\n");
+        }
+        catch
+        {
+            // 追踪日志失败不影响关闭流程。
+        }
         StopHooks();
         if (_hotkeyHook is not null)
         {
@@ -1327,7 +1398,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _session = new RecordingSession
         {
             Id = sessionId,
-            Title = $"操作记录 {DateTimeOffset.Now:M月d日 HH：mm}",
+            Title = $"步骤记录 {DateTimeOffset.Now:M月d日 HH：mm}",
             SessionDirectory = sessionDirectory,
             OutputDirectory = sessionDirectory
         };
@@ -1679,7 +1750,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         if (showMessage)
         {
-            WinForms.MessageBox.Show($"已保存的录制：\n{path}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
+            WinForms.MessageBox.Show($"已保存到录制存档：\n{path}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
         }
     }
 
