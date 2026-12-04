@@ -158,6 +158,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void MoveControl_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
+        // 拖动开始：立刻清掉待显示/已显示的气泡，避免长按时冒出来
+        CancelPendingHoverTip();
+        _tipOwner = null;
+        if (_hoverTip is not null)
+        {
+            _hoverTip.IsOpen = false;
+        }
         // DragMove 是模态循环，模板触发器在其中不渲染，
         // 因此按住变色在这里手动做：按下变深，拖动结束恢复。
         System.Windows.Shapes.Ellipse? ring = null;
@@ -375,13 +382,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                     var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
                     var mouseX = System.Windows.Input.Mouse.GetPosition(this).X * dpi.DpiScaleX;
                     var x = mouseX - popupSize.Width / 2;
+                    // 白色实体底板距窗口边缘还有 12 逻辑像素留白（阴影在更外侧），
+                    // 气泡要贴底板的实边而不是阴影外缘。
+                    var inset = 12 * dpi.DpiScaleY;
                     return new[]
                     {
                         new System.Windows.Controls.Primitives.CustomPopupPlacement(
-                            new System.Windows.Point(x, -(popupSize.Height + 8)),
+                            new System.Windows.Point(x, inset - popupSize.Height - 4),
                             System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal),
                         new System.Windows.Controls.Primitives.CustomPopupPlacement(
-                            new System.Windows.Point(x, targetSize.Height + 8),
+                            new System.Windows.Point(x, inset + targetSize.Height),
                             System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal)
                     };
                 }
@@ -435,6 +445,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
         }
 
+        // 护栏：左键按住期间不算悬停（拖动工具栏、长按按钮时不应弹气泡）
+        if (System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed)
+        {
+            CancelPendingHoverTip();
+            _tipOwner = null;
+            if (_hoverTip is not null) _hoverTip.IsOpen = false;
+            return;
+        }
+
         var host = FindTipHost(e.OriginalSource as System.Windows.DependencyObject);
         if (host is null)
         {
@@ -467,6 +486,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 return;
             }
             _pendingTipHost = null;
+            // 护栏：计时到点时若左键仍按着（拖动 / 长按），不算悬停、不弹气泡。
+            if (System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed)
+            {
+                return;
+            }
             if (host.ToolTip is string text && !string.IsNullOrWhiteSpace(text))
             {
                 _tipOwner = host;
