@@ -123,7 +123,7 @@ public partial class SessionPickerWindow : Window, INotifyPropertyChanged
                 return match;
             }
 
-            current = VisualTreeHelper.GetParent(current);
+            current = VisualTreeSafe.GetParentSafe(current);
         }
 
         return null;

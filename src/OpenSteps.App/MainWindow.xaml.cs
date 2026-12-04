@@ -529,7 +529,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             {
                 return fe;
             }
-            el = System.Windows.Media.VisualTreeHelper.GetParent(el);
+            el = VisualTreeSafe.GetParentSafe(el);
         }
         return null;
     }

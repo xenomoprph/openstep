@@ -97,6 +97,21 @@ public partial class SessionEditorWindow : Window
     /// <summary>每 100ms 判定一次：鼠标在哪张缩略图上、停留了多久、是否已有触发资格。</summary>
     private void HoverPoll_Tick(object? sender, EventArgs e)
     {
+        try
+        {
+            HoverPollCore();
+        }
+        catch (Exception)
+        {
+            // 巡检是后台定时任务，任何异常都不该让整个应用退出；
+            // 出现异常时只丢弃本轮判定，下一轮继续。
+            _hoverCandidate = null;
+            _hoverArmed = false;
+        }
+    }
+
+    private void HoverPollCore()
+    {
         // 第一段：查看器开着时只认窗口状态，鼠标判定一律暂停。
         if (ScreenshotViewerWindow.IsOpen)
         {
@@ -196,7 +211,7 @@ public partial class SessionEditorWindow : Window
             {
                 return step;
             }
-            dep = System.Windows.Media.VisualTreeHelper.GetParent(dep);
+            dep = VisualTreeSafe.GetParentSafe(dep);
         }
         return null;
     }
