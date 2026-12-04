@@ -127,7 +127,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             {
                 _hotkeyHook.Hotkey = _settings.Hotkey;
             }
-            HotkeyButton.ToolTip = $"当前快捷键 {_settings.Hotkey}，点击后按新键修改";
+            HotkeyButton.ToolTip = $"点击修改快捷键，当前 {_settings.Hotkey}";
             SyncScreenshotModeCombo();
         }
         finally
@@ -293,6 +293,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         _capturingHotkey = true;
+        // 等待态：持续高亮（点击高亮色），直到用户按下键或取消。
+        HotkeyButton.Tag = "Capturing";
         HotkeyButton.ToolTip = "请按键…（F1-F12 或 Ctrl/Alt/Shift 加一个字母）";
 
         var captured = await WaitForNextHotkeyAsync();
@@ -305,14 +307,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             {
                 _hotkeyHook.Hotkey = captured;
             }
-            HotkeyButton.ToolTip = $"当前快捷键 {captured}，点击后按新键修改";
+            HotkeyButton.ToolTip = $"点击修改快捷键，当前 {captured}";
+            // 完成态：主题色一闪而过
+            HotkeyButton.Tag = "Done";
             await SaveSettingsAsync();
+            await Task.Delay(180);
+            HotkeyButton.Tag = null;
         }
         else
         {
-            HotkeyButton.ToolTip = $"当前快捷键 {_settings.Hotkey}，点击后按新键修改";
+            HotkeyButton.Tag = null;
+            HotkeyButton.ToolTip = $"点击修改快捷键，当前 {_settings.Hotkey}";
         }
-
     }
 
     /// <summary>等待用户按下任意键，用短轮询读取修饰键，拼成组合键文本。</summary>
@@ -1298,6 +1304,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         await SaveSessionAsync(showMessage: false);
         _editorWindow?.Hide();
+        // 同时把录制主界面显示出来：用户从存档页返回后可能还要继续录制等操作，
+        // 否则主界面隐藏着，用户会找不到入口。
+        Show();
+        Activate();
+        RefreshRecordingStatus();
         await ShowSessionPickerAsync();
     }
 

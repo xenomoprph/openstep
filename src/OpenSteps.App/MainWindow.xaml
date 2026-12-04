@@ -133,6 +133,13 @@
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Chrome" Property="Background" Value="#82A1FF" />
                             </Trigger>
+                            <!--  快捷键按钮三态：等待按键时持续高亮；按键成功瞬间用主题色一闪  -->
+                            <Trigger Property="Tag" Value="Capturing">
+                                <Setter TargetName="Chrome" Property="Background" Value="#82A1FF" />
+                            </Trigger>
+                            <Trigger Property="Tag" Value="Done">
+                                <Setter TargetName="Chrome" Property="Background" Value="#1A2233" />
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -335,8 +342,8 @@
                     </Button.Template>
                 </Button>
 
-                <!--  相机：截取一个测试步骤 -->
-                <Button ToolTip="截取一个测试步骤"
+                <!--  相机：截取单步 -->
+                <Button ToolTip="截取单步"
                         Click="CaptureTestStep_Click"
                         Style="{StaticResource DesignIconButton}" Margin="0,0,10.5,0">
                     <Viewbox Stretch="Uniform" Width="43.2" Height="34.4"><Canvas Width="54" Height="42">
