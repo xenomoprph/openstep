@@ -10,10 +10,12 @@ public partial class SessionEditorWindow : Window
 {
     private readonly MainWindow _controller;
     private readonly DispatcherTimer _autosaveTimer;
-    private readonly DispatcherTimer _hoverTimer;
-    private object? _hoverTarget;
+    private readonly DispatcherTimer _hoverPoll;
+    private RecordedStep? _hoverCandidate;
+    private DateTime _hoverSince;
     // 关闭查看器时鼠标停留的那张缩略图（按数据对象记录，控件重建不影响判断）
     private RecordedStep? _suppressHoverStep;
+    private bool _suppressNextPoll;
     private bool _updatingTitle;
 
     public SessionEditorWindow(MainWindow controller)
@@ -25,8 +27,11 @@ public partial class SessionEditorWindow : Window
             _autosaveTimer.Stop();
             await _controller.AutosaveSessionFromEditorAsync();
         };
-        _hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
-        _hoverTimer.Tick += HoverTimer_Tick;
+        // 悬停判定改为轮询：不依赖 MouseEnter/MouseLeave——查看器全屏窗口开关会让
+        // 系统重新派发进入/离开事件（假事件），事件驱动方案在这里必然出现
+        // "退出后立刻重弹"。轮询只看"鼠标此刻在哪、停留多久"，免疫事件时序。
+        _hoverPoll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        _hoverPoll.Tick += HoverPoll_Tick;
         InitializeComponent();
         DataContext = controller;
         Closing += SessionEditorWindow_Closing;
@@ -75,58 +80,65 @@ public partial class SessionEditorWindow : Window
         await _controller.ExportMarkdownFromEditorAsync();
     }
 
-    private void ScreenshotThumb_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    /// <summary>每 100ms 判定一次：鼠标在哪张缩略图上、停留了多久、是否需要抑制。</summary>
+    private void HoverPoll_Tick(object? sender, EventArgs e)
     {
-        // 查看器开着时的一切进入事件都是假事件（覆盖/控件重建所致），一律不触发。
+        // 查看器开着时不做任何判定（避免在覆盖期间累积候选）。
         if (ScreenshotViewerWindow.IsOpen)
         {
+            _hoverCandidate = null;
             return;
         }
-        // 刚关闭查看器且鼠标仍停留的那张图处于抑制态，
-        // 必须等它真正被 MouseLeave 解除后才能再次触发。
-        if (sender is FrameworkElement fe && fe.DataContext == _suppressHoverStep)
+
+        // 刚关闭查看器：等这一轮（窗口已彻底消失）再确定要抑制哪张图。
+        if (_suppressNextPoll)
         {
+            _suppressNextPoll = false;
+            _suppressHoverStep = GetStepUnderMouse();
+            _hoverCandidate = null;
             return;
         }
-        _hoverTarget = sender;
-        _hoverTimer.Stop();
-        _hoverTimer.Start();
-    }
 
-    private void ScreenshotThumb_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
-    {
-        _hoverTimer.Stop();
-        _hoverTarget = null;
-        // 延迟一帧再评估鼠标位置——此刻命中测试可能正处于控件重建/窗口开关的过渡期。
-        // 等系统稳定后：鼠标确实不在被抑制的那张图上，才解除抑制。
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+        var step = GetStepUnderMouse();
+        if (step is null)
         {
-            if (GetStepUnderMouse() != _suppressHoverStep)
-            {
-                _suppressHoverStep = null;
-            }
-        }));
-    }
-
-    private void HoverTimer_Tick(object? sender, EventArgs e)
-    {
-        _hoverTimer.Stop();
-        var target = _hoverTarget;
-        _hoverTarget = null;
-        if (target is null || ScreenshotViewerWindow.IsOpen)
-        {
+            _hoverCandidate = null;
             return;
         }
-        _controller.ViewScreenshotFromEditor(target, OnViewerClosed);
+
+        // 抑制解除的唯一条件：鼠标已经不在被抑制的那张图上了。
+        if (_suppressHoverStep is not null && !ReferenceEquals(step, _suppressHoverStep))
+        {
+            _suppressHoverStep = null;
+        }
+
+        if (ReferenceEquals(step, _suppressHoverStep))
+        {
+            _hoverCandidate = null;
+            return;
+        }
+
+        if (!ReferenceEquals(step, _hoverCandidate))
+        {
+            _hoverCandidate = step;
+            _hoverSince = DateTime.UtcNow;
+            return;
+        }
+
+        if ((DateTime.UtcNow - _hoverSince).TotalMilliseconds >= HoverDelayMs)
+        {
+            _hoverCandidate = null;
+            _controller.ViewScreenshotByStep(step, OnViewerClosed);
+        }
     }
 
-    /// <summary>查看器关闭后延迟一帧：鼠标停在哪张图上，就抑制哪张，防止退出即重弹。</summary>
+    private const double HoverDelayMs = 400;
+
+    /// <summary>查看器关闭（Esc / 右键 / 点遮罩 / 任何方式）：下一个轮询再抑制鼠标下的那张图。</summary>
     private void OnViewerClosed()
     {
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
-        {
-            _suppressHoverStep = GetStepUnderMouse();
-        }));
+        _suppressNextPoll = true;
+        _hoverCandidate = null;
     }
 
     /// <summary>沿视觉树向上找鼠标所在元素的数据对象（控件重建不影响这个判断）。</summary>
@@ -216,6 +228,7 @@ public partial class SessionEditorWindow : Window
     private void SessionEditorWindow_Closing(object? sender, CancelEventArgs e)
     {
         _autosaveTimer.Stop();
+        _hoverPoll.Stop();
         _controller.EditorWindowClosed(this);
     }
 }

@@ -1290,8 +1290,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     internal void ViewScreenshotFromEditor(object sender, Action? onClosed = null)
     {
-        if ((sender as FrameworkElement)?.DataContext is not RecordedStep step
-            || string.IsNullOrWhiteSpace(step.EffectiveScreenshotPath)
+        if ((sender as FrameworkElement)?.DataContext is RecordedStep step)
+        {
+            ViewScreenshotByStep(step, onClosed);
+        }
+    }
+
+    /// <summary>按数据对象打开查看器——悬停轮询只有 step 对象、没有控件 sender。</summary>
+    internal void ViewScreenshotByStep(RecordedStep step, Action? onClosed = null)
+    {
+        if (string.IsNullOrWhiteSpace(step.EffectiveScreenshotPath)
             || !File.Exists(step.EffectiveScreenshotPath))
         {
             return;
