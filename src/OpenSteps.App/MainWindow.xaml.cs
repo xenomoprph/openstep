@@ -325,22 +325,126 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
-    private System.Windows.Controls.ToolTip? _activeHotkeyTip;
+    // ────────────────────────── 工具栏气泡 ──────────────────────────
+    // 界面是窄长条，WPF 默认 ToolTip 会盖住按钮。这里统一用自建 Popup：
+    // 贴在工具栏左侧外部，纵向跟随鼠标位置。
+    private System.Windows.Controls.Primitives.Popup? _hoverTip;
+    private System.Windows.Controls.Border? _hoverTipBorder;
+    private System.Windows.Controls.TextBlock? _hoverTipText;
+    private System.Windows.Controls.Primitives.Popup? _hotkeyTip;
+    private System.Windows.Controls.Border? _hotkeyTipBorder;
+    private System.Windows.Controls.TextBlock? _hotkeyTipText;
 
-    /// <summary>用现有的悬停提示通道主动弹出提示（不额外做弹窗）。autoCloseMs 为 0 表示一直显示。</summary>
+    private System.Windows.Controls.Primitives.Popup EnsureTip(ref System.Windows.Controls.Primitives.Popup? popup,
+                                                             ref System.Windows.Controls.Border? border,
+                                                             ref System.Windows.Controls.TextBlock? text)
+    {
+        if (popup is null)
+        {
+            text = new System.Windows.Controls.TextBlock
+            {
+                // 与下拉栏（DesignComboBox）文字一致
+                FontSize = 13,
+                FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI"),
+                Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x1A, 0x22, 0x33)),
+                TextWrapping = System.Windows.TextWrapping.Wrap,
+                MaxWidth = 240
+            };
+            border = new System.Windows.Controls.Border
+            {
+                // 复用下拉栏背景样式：#FAFCFF 底 / #D5E1F4 边 / 圆角 10
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFA, 0xFC, 0xFF)),
+                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xD5, 0xE1, 0xF4)),
+                BorderThickness = new System.Windows.Thickness(1),
+                CornerRadius = new System.Windows.CornerRadius(10),
+                Padding = new System.Windows.Thickness(12, 8, 12, 8),
+                Child = text
+            };
+            popup = new System.Windows.Controls.Primitives.Popup
+            {
+                PlacementTarget = this,
+                Placement = System.Windows.Controls.Primitives.PlacementMode.Relative,
+                StaysOpen = true,
+                AllowsTransparency = true,
+                Child = border
+            };
+        }
+        return popup;
+    }
+
+    /// <summary>把气泡贴到工具栏左边缘外侧，纵向以鼠标位置为中心。</summary>
+    private void PlaceTip(System.Windows.Controls.Primitives.Popup popup, System.Windows.Controls.Border border)
+    {
+        border.Measure(new System.Windows.Size(240, double.PositiveInfinity));
+        var size = border.DesiredSize;
+        var mouseY = System.Windows.Input.Mouse.GetPosition(this).Y;
+        popup.HorizontalOffset = -(size.Width + 10);
+        popup.VerticalOffset = mouseY - size.Height / 2;
+    }
+
+    private void ShowHoverTip(string text)
+    {
+        var popup = EnsureTip(ref _hoverTip, ref _hoverTipBorder, ref _hoverTipText);
+        if (_hoverTipText is not null) _hoverTipText.Text = text;
+        PlaceTip(popup, _hoverTipBorder!);
+        popup.IsOpen = true;
+    }
+
+    private System.Windows.FrameworkElement? _tipOwner;
+
+    /// <summary>鼠标移动时自己判断落在哪个带提示的按钮上，显示贴边气泡（系统提示已禁用）。</summary>
+    private void Window_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        // 改键气泡优先，避免两个气泡重叠
+        if (_hotkeyTip?.IsOpen == true)
+        {
+            if (_hoverTip is not null) _hoverTip.IsOpen = false;
+            return;
+        }
+
+        var host = FindTipHost(e.OriginalSource as System.Windows.DependencyObject);
+        if (host is null)
+        {
+            _tipOwner = null;
+            if (_hoverTip is not null) _hoverTip.IsOpen = false;
+            return;
+        }
+        if (ReferenceEquals(host, _tipOwner))
+        {
+            return;   // 同一按钮不重复刷新，保持气泡稳定
+        }
+        _tipOwner = host;
+        ShowHoverTip((string)host.ToolTip);
+    }
+
+    private void Window_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        _tipOwner = null;
+        if (_hoverTip is not null) _hoverTip.IsOpen = false;
+    }
+
+    private static System.Windows.FrameworkElement? FindTipHost(System.Windows.DependencyObject? el)
+    {
+        while (el is not null)
+        {
+            if (el is System.Windows.FrameworkElement fe
+                && fe.ToolTip is string text && !string.IsNullOrWhiteSpace(text))
+            {
+                return fe;
+            }
+            el = System.Windows.Media.VisualTreeHelper.GetParent(el);
+        }
+        return null;
+    }
+
+    /// <summary>改键流程用独立气泡（与悬停气泡互不干扰），同样贴工具栏左边缘外侧。</summary>
     private void ShowHotkeyTip(string text, int autoCloseMs)
     {
         CloseHotkeyTip();
-        var tip = new System.Windows.Controls.ToolTip
-        {
-            Content = text,
-            PlacementTarget = HotkeyButton,
-            Placement = System.Windows.Controls.Primitives.PlacementMode.Top,
-            StaysOpen = true
-        };
-        _activeHotkeyTip = tip;
-        HotkeyButton.ToolTip = tip;
-        tip.IsOpen = true;
+        var popup = EnsureTip(ref _hotkeyTip, ref _hotkeyTipBorder, ref _hotkeyTipText);
+        if (_hotkeyTipText is not null) _hotkeyTipText.Text = text;
+        PlaceTip(popup, _hotkeyTipBorder!);
+        popup.IsOpen = true;
 
         if (autoCloseMs > 0)
         {
@@ -354,15 +458,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
-    /// <summary>关闭提示气泡，并把悬停文案恢复为当前键位。</summary>
     private void CloseHotkeyTip()
     {
-        if (_activeHotkeyTip is not null)
-        {
-            _activeHotkeyTip.IsOpen = false;
-            _activeHotkeyTip = null;
-        }
-        HotkeyButton.ToolTip = $"修改快捷键，当前 {_settings.Hotkey}";
+        if (_hotkeyTip is not null) _hotkeyTip.IsOpen = false;
     }
 
     /// <summary>等待用户按下功能键，用短轮询读取按键状态。不设超时——由用户主动取消（再点按钮 / Esc）。</summary>

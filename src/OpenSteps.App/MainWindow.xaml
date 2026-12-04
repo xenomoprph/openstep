@@ -6,7 +6,10 @@
         mc:Ignorable="d"
         Title="步骤记录器" Height="81.6" MinHeight="81.6" SizeToContent="Width" UseLayoutRounding="True" SnapsToDevicePixels="True"
         WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
-        Background="Transparent" Topmost="True">
+        Background="Transparent" Topmost="True"
+        ToolTipService.IsEnabled="False"
+        MouseMove="Window_MouseMove"
+        MouseLeave="Window_MouseLeave">
     <Window.Resources>
         <!--  Pill-shaped controls scoped to the floating recorder bar.  -->
         <Style x:Key="PillIconButton" TargetType="Button">
