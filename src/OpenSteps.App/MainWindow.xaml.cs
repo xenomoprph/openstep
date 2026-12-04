@@ -385,13 +385,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                     // 白色实体底板距窗口边缘还有 12 逻辑像素留白（阴影在更外侧），
                     // 气泡要贴底板的实边而不是阴影外缘。
                     var inset = 12 * dpi.DpiScaleY;
+                    // 底板外侧有投影带，气泡要微微盖住它才能做到视觉零间隙。
+                    var overlap = 8;
                     return new[]
                     {
+                        // 上方：气泡底边压住底板上沿
                         new System.Windows.Controls.Primitives.CustomPopupPlacement(
-                            new System.Windows.Point(x, inset - popupSize.Height - 4),
+                            new System.Windows.Point(x, inset - popupSize.Height + overlap),
                             System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal),
+                        // 下方：气泡顶边压住底板下沿（窗口底减去底部留白）
                         new System.Windows.Controls.Primitives.CustomPopupPlacement(
-                            new System.Windows.Point(x, inset + targetSize.Height),
+                            new System.Windows.Point(x, targetSize.Height - inset - overlap),
                             System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal)
                     };
                 }
