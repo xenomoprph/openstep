@@ -90,6 +90,13 @@ public sealed class HotkeyHook : IDisposable
                     if (string.Equals(pressed, Hotkey, StringComparison.OrdinalIgnoreCase))
                     {
                         HotkeyPressed?.Invoke(this, pressed);
+
+                        // 可打印字符当热键（例如 ` 注释键）必须"吞掉"这一次按键，
+                        // 否则热键触发了、目标程序里还会多打出一个字符。
+                        if (IsPrintableKey((int)data.VkCode))
+                        {
+                            return (IntPtr)1;
+                        }
                     }
                 }
             }
@@ -132,7 +139,7 @@ public sealed class HotkeyHook : IDisposable
     }
 
     /// <summary>把虚拟按键码转成显示名。功能键、字母、数字、常用符号。</summary>
-    internal static string KeyName(int vkCode)
+    public static string KeyName(int vkCode)
     {
         if (vkCode >= 0x70 && vkCode <= 0x87)
         {
@@ -158,10 +165,95 @@ public sealed class HotkeyHook : IDisposable
             0x2E => "Delete",
             0x24 => "Home",
             0x23 => "End",
+            0xC0 => "`",
+            0xBD => "-",
+            0xBB => "=",
+            0xDB => "[",
+            0xDD => "]",
+            0xDC => "\\",
+            0xBA => ";",
+            0xDE => "'",
+            0xBC => ",",
+            0xBE => ".",
+            0xBF => "/",
             0x21 => "PageUp",
             0x22 => "PageDown",
             _ => "VK" + vkCode
         };
+    }
+
+    /// <summary>
+    /// 把设置里存的"单键"文本反查成虚拟键码（F1–F24 / 字母数字 / 常用符号）。
+    /// 用途：可打印键在录制钩子里是 Text 事件（KeyName 只有 "Text"），只能靠键码判断它是不是热键。
+    /// 组合键（含 '+'）返回 null。
+    /// </summary>
+    public static int? ParseVirtualKey(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key) || key.Contains('+'))
+        {
+            return null;
+        }
+
+        var text = key.Trim();
+        if (text.Length == 1)
+        {
+            var ch = text[0];
+            if (ch is >= 'A' and <= 'Z')
+            {
+                return ch;
+            }
+            if (ch is >= 'a' and <= 'z')
+            {
+                return char.ToUpperInvariant(ch);
+            }
+            if (ch is >= '0' and <= '9')
+            {
+                return ch;
+            }
+        }
+
+        return text switch
+        {
+            "F1" => 0x70, "F2" => 0x71, "F3" => 0x72, "F4" => 0x73,
+            "F5" => 0x74, "F6" => 0x75, "F7" => 0x76, "F8" => 0x77,
+            "F9" => 0x78, "F10" => 0x79, "F11" => 0x7A, "F12" => 0x7B,
+            "F13" => 0x7C, "F14" => 0x7D, "F15" => 0x7E, "F16" => 0x7F,
+            "F17" => 0x80, "F18" => 0x81, "F19" => 0x82, "F20" => 0x83,
+            "F21" => 0x84, "F22" => 0x85, "F23" => 0x86, "F24" => 0x87,
+            "Space" => 0x20,
+            "Enter" => 0x0D,
+            "Tab" => 0x09,
+            "Esc" => 0x1B,
+            "Delete" => 0x2E,
+            "Home" => 0x24,
+            "End" => 0x23,
+            "PageUp" => 0x21,
+            "PageDown" => 0x22,
+            "`" => 0xC0,
+            "·" => 0xC0,   // 中文输入法下这个键的键帽常印成「·」，两种写法都认
+            "-" => 0xBD,
+            "=" => 0xBB,
+            "[" => 0xDB,
+            "]" => 0xDD,
+            "\\" => 0xDC,
+            ";" => 0xBA,
+            "'" => 0xDE,
+            "," => 0xBC,
+            "." => 0xBE,
+            "/" => 0xBF,
+            _ => null
+        };
+    }
+
+    /// <summary>这个键按下会不会产生字符（字母、数字、空格、符号）。</summary>
+    internal static bool IsPrintableKey(int vkCode)
+    {
+        return vkCode == 0x20
+            || vkCode is >= 0x30 and <= 0x39
+            or >= 0x41 and <= 0x5A
+            or >= 0x60 and <= 0x6F
+            or >= 0xBA and <= 0xC0
+            or >= 0xDB and <= 0xDE;
     }
 
     /// <summary>主动读取当前按下的键，供界面上"点一下再按键"的捕获流程使用。</summary>

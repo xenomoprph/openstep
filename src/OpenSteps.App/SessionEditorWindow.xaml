@@ -17,7 +17,7 @@
         -->
         <Style x:Key="TaskDockBar" TargetType="Button">
             <Setter Property="Height" Value="14" />
-            <Setter Property="Margin" Value="0,0,0,2" />
+            <Setter Property="Margin" Value="0,0,0,6" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Focusable" Value="False" />
             <Setter Property="Template">
@@ -185,7 +185,7 @@
                       虚拟化后只实例化屏幕可见的少数几项。紧贴的外层不要包 ScrollViewer（会禁用虚拟化）。  -->
                 <ListBox x:Name="StepsList"
                          ItemsSource="{Binding Steps}"
-                         Padding="28,24,28,32"
+                         Padding="62,24,28,32"
                          Background="Transparent"
                          BorderThickness="0"
                          ScrollViewer.VerticalScrollBarVisibility="Auto"

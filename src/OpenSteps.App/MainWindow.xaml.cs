@@ -62,6 +62,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>本段输入是否已经截过图（截图在停顿 0.9 秒时先拍，封口时不再重拍）。</summary>
     private bool _typingScreenshotTaken;
 
+    /// <summary>本段输入开始前的控件全文（退格判断要用：文本没变 ⇒ 删的是候选/拼音）。</summary>
+    private string? _typingBeforeText;
+
     private HotkeyHook? _noteHotkeyHook;
     private StepNoteWindow? _noteWindow;
     private IntPtr _noteWindowHandle;
@@ -1207,14 +1210,32 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
         }
 
-        await FinalizePendingTypingAsync();
-
         // 录制的开始/停止热键本身不该入册：它只是操作本程序的开关，
         // 却被键盘钩子当成普通按键记了一步（实测每次用 F9 停止都会多一条「按下 F9」）。
         if (IsHotkeyEvent(input, _settings.Hotkey) || IsHotkeyEvent(input, _settings.NoteHotkey))
         {
             return;
         }
+
+        // ── 退格：正在打字的这一段里，退格是在改这句话，不该拆段、也不该单独记一步 ──
+        // 用户实测：中文打字时用退格删候选/拼音，一段话被切成好几段「输入 “拼音”」+「按下 Backspace」。
+        // 只有"删的是这段话之前就存在的文字"才按老规矩断句+记步。
+        if (string.Equals(input.KeyName, "Backspace", StringComparison.OrdinalIgnoreCase)
+            && _pendingTypingStep is not null
+            && !await DeletedPreBurstTextAsync())
+        {
+            TrimPendingTypingBuffer();
+            return;
+        }
+
+        if (string.Equals(input.KeyName, "Enter", StringComparison.OrdinalIgnoreCase)
+            && ImeComposition.IsComposing())
+        {
+            // 这个回车是"把候选字上屏"，不是用户按了回车提交：留给后面的封口去收
+            return;
+        }
+
+        await FinalizePendingTypingAsync();
 
         var actionType = input.Kind == KeyboardInputKind.Shortcut ? StepActionType.Shortcut : StepActionType.SpecialKey;
         var step = CreateKeyboardActionStep(actionType, input.KeyName, input.ShortcutName);
@@ -1235,8 +1256,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _pendingTypingKeyCount = step.KeyCount ?? 0;
             _typingBuffer.Clear();
             _typingScreenshotTaken = false;
+            _typingBeforeText = null;
             // 这一段开始前的控件全文：异步读，封口时用来 diff 出"真正上屏的文字"（覆盖中文输入法）。
-            _typingBeforeRead = ReadFocusedTextAsync();
+            _typingBeforeRead = CaptureBeforeTextAsync();
         }
 
         _pendingTypingKeyCount++;
@@ -1492,8 +1514,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             }
         }
 
-        var after = await ReadFocusedTextAsync().ConfigureAwait(true);
+        var after = await ReadFocusedTextAsync(700).ConfigureAwait(true);
         var diff = TypedTextDiff.ExtractInserted(before, after);
+
+        // 段前文本读得到、这次却没 diff 出东西：多半是输入法刚上屏还没落进控件，等一拍再读。
+        if (string.IsNullOrEmpty(diff) && before is not null)
+        {
+            await Task.Delay(220).ConfigureAwait(true);
+            var retry = await ReadFocusedTextAsync(700).ConfigureAwait(true);
+            diff = TypedTextDiff.ExtractInserted(before, retry) ?? diff;
+        }
 
         if (!string.IsNullOrEmpty(diff) && (buffer.Length == 0 || ContainsNonAscii(diff)))
         {
@@ -1521,13 +1551,69 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         return false;
     }
 
-    /// <summary>读焦点控件全文（UIA）。给 700ms 上限：目标无响应时不能把录制拖住。</summary>
-    private async Task<string?> ReadFocusedTextAsync()
+    /// <summary>读段前全文并缓存一份（退格判断要用"段前长什么样"）。</summary>
+    private async Task<string?> CaptureBeforeTextAsync()
+    {
+        var text = await ReadFocusedTextAsync().ConfigureAwait(true);
+        _typingBeforeText = text;
+        return text;
+    }
+
+    /// <summary>
+    /// 这次退格是不是删到了"这一段开始之前就存在"的文字（比如删掉上一句留下的内容）。
+    /// 是 ⇒ 按"真实编辑"断句并记一步；否 ⇒ 只当作在改当前这句话。
+    /// 读不到控件文本时一律按"改当前这句话"处理 —— 用户口径：宁可少记一步，也不要拆段。
+    /// </summary>
+    private async Task<bool> DeletedPreBurstTextAsync()
+    {
+        var before = _typingBeforeText;
+        if (before is null)
+        {
+            return false;
+        }
+
+        var after = await ReadFocusedTextAsync().ConfigureAwait(true);
+        if (after is null)
+        {
+            return false;
+        }
+
+        return TypedTextDiff.Normalize(after).Length < TypedTextDiff.Normalize(before).Length;
+    }
+
+    /// <summary>退格时把当前这段的缓冲内容去掉一个字，标题跟着更新。</summary>
+    private void TrimPendingTypingBuffer()
+    {
+        if (_pendingTypingStep is not { } step)
+        {
+            return;
+        }
+
+        if (_typingBuffer.Length == 0)
+        {
+            return;
+        }
+
+        _typingBuffer.Length--;
+        if (_typingBuffer.Length > 0)
+        {
+            step.InputText = _typingBuffer.ToString();
+            step.TypedCharactersStored = true;
+            var title = _titleGenerator.GenerateWithReason(step);
+            step.GeneratedTitle = title.Title;
+            step.GeneratedTitleReason = title.Reason;
+            step.UserTitle = step.GeneratedTitle;
+            RefreshStepViews();
+        }
+    }
+
+    /// <summary>读焦点控件全文（UIA）。超时上限可选：敲字途中要快，封口时可以多等一点。</summary>
+    private async Task<string?> ReadFocusedTextAsync(int timeoutMs = 300)
     {
         try
         {
             var read = Task.Run(() => _uiAutomationService.TryGetFocusedText());
-            var finished = await Task.WhenAny(read, Task.Delay(300)).ConfigureAwait(true);
+            var finished = await Task.WhenAny(read, Task.Delay(timeoutMs)).ConfigureAwait(true);
             return finished == read ? await read.ConfigureAwait(true) : null;
         }
         catch (Exception)
@@ -1540,7 +1626,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void StartNoteHotkeyHook()
     {
-        var combo = string.IsNullOrWhiteSpace(_settings.NoteHotkey) ? "F8" : _settings.NoteHotkey.Trim();
+        var combo = string.IsNullOrWhiteSpace(_settings.NoteHotkey) ? "`" : _settings.NoteHotkey.Trim();
         try
         {
             _noteHotkeyHook = new HotkeyHook { Hotkey = combo };
