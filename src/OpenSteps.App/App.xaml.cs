@@ -24,7 +24,7 @@ public partial class App : System.Windows.Application
     /// </summary>
     private static Mutex? _singleInstanceMutex;
 
-    private const string SingleInstanceMutexName = "Local\\OpenSteps.StepRecorder.SingleInstance";
+    private const string SingleInstanceMutexName = "Global\\OpenSteps.StepRecorder.SingleInstance";
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     private static extern IntPtr FindWindow(string? className, string windowName);
@@ -34,6 +34,68 @@ public partial class App : System.Windows.Application
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+
+    private static void LogSingleInstance(string message)
+    {
+        try
+        {
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_instance.log"),
+                $"{DateTimeOffset.Now:HH:mm:ss.fff} {message}\n");
+        }
+        catch (Exception)
+        {
+            // 日志失败不影响启动
+        }
+    }
+
+    /// <summary>查找同名的其他实例（含没有单实例锁的旧版本）。</summary>
+    private static System.Diagnostics.Process? FindSiblingInstance()
+    {
+        // 单文件发布后进程名是 exe 文件名；开发/调试时是程序集名，两种都要查。
+        string[] names = ["步骤记录器-中文版", "OpenSteps.App"];
+        foreach (var name in names)
+        {
+            try
+            {
+                foreach (var process in System.Diagnostics.Process.GetProcessesByName(name))
+                {
+                    try
+                    {
+                        if (process.Id == Environment.ProcessId)
+                        {
+                            continue;
+                        }
+
+                        // 只有"真的在运行"（有主窗口）才拦。
+                        // 否则一个挂起/僵尸残留进程会让程序**永远无法启动**
+                        // （实测遇到过：某进程连任务管理器都无法结束）。
+                        var hasWindow = process.MainWindowHandle != IntPtr.Zero;
+                        LogSingleInstance($"查名 {name}: Id={process.Id} 自身={Environment.ProcessId} 有窗口={hasWindow}");
+                        if (hasWindow)
+                        {
+                            return process;
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        // 拿不到 Id 就当没有
+                    }
+                    finally
+                    {
+                        process.Dispose();
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // 查询失败时按"没有其他实例"处理，不阻塞启动
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>把已经在运行的那个实例的窗口拉到前台，让用户明白"程序已经开着"。</summary>
     private static void ActivateRunningInstance()
@@ -61,6 +123,20 @@ public partial class App : System.Windows.Application
         _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var isFirstInstance);
         if (!isFirstInstance)
         {
+            ActivateRunningInstance();
+            Shutdown();
+            return;
+        }
+
+        // 进程名兜底：Mutex 只能约束"知道并检查它"的进程，
+        // 旧版本程序里根本没有这把锁——它照样能启动，于是两套全局钩子抢同一个快捷键
+        // （实测：按一次 F9 出现两个录制、两条通知、两个查看器）。
+        // 这里按**进程名**再查一遍，连旧版本一起挡住。
+        var sibling = FindSiblingInstance();
+        if (sibling is not null)
+        {
+            // 不弹模态提示：把已有实例的窗口拉到前台就是最好的反馈。
+            // 弹框会卡住第二个进程，用户还得再点一次确定。
             ActivateRunningInstance();
             Shutdown();
             return;
