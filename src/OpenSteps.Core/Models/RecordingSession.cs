@@ -16,6 +16,12 @@ public sealed class RecordingSession
     /// </summary>
     public DateTimeOffset? CompletedAt { get; set; }
 
+    /// <summary>
+    /// 星标（收藏 / 锁定）。加了星标的存档在删除前会弹二次确认，未加星标的点一下即删。
+    /// 只影响删除动线，不改变内容、不改变排序；旧会话没有该字段 ⇒ 反序列化默认 false。
+    /// </summary>
+    public bool IsStarred { get; set; }
+
     public string Title { get; set; } = "未命名文档";
 
     public string SessionDirectory { get; set; } = string.Empty;

@@ -132,14 +132,8 @@
                                     CornerRadius="12"
                                     Margin="0,0,12,12"
                                     Cursor="Hand"
+                                    Effect="{StaticResource CardShadow}"
                                     MouseLeftButtonUp="SessionCard_MouseLeftButtonUp">
-                                <Border.Effect>
-                                    <DropShadowEffect x:Name="SessionCardShadow"
-                                                      Color="#1F2937"
-                                                      BlurRadius="14"
-                                                      ShadowDepth="2"
-                                                      Opacity="0.05" />
-                                </Border.Effect>
                                 <Border.Style>
                                     <Style TargetType="Border">
                                         <Style.Triggers>
@@ -161,41 +155,106 @@
                                             Background="{StaticResource SoftSurfaceBrush}"
                                             CornerRadius="11,11,0,0"
                                             ClipToBounds="True">
-                                        <Grid>
-                                            <!--  异步加载：后台解码，首屏不卡  -->
-                                            <Image local:ThumbnailLoader.Path="{Binding ThumbnailPath}"
-                                                   Stretch="UniformToFill" />
-                                            <Button Content="&#xE74D;"
-                                                    ToolTip="删除录制"
-                                                    Click="Delete_Click"
-                                                    Style="{StaticResource IconButton}"
-                                                    Background="#CCFFFFFF"
-                                                    HorizontalAlignment="Right"
-                                                    VerticalAlignment="Top"
-                                                    Margin="8" />
-                                        </Grid>
+                                        <!--  异步加载：后台解码，首屏不卡  -->
+                                        <Image local:ThumbnailLoader.Path="{Binding ThumbnailPath}"
+                                               Stretch="UniformToFill" />
                                     </Border>
 
+                                    <!--
+                                        删除按钮：只在鼠标进入卡片时出现（常驻会压住缩略图内容，也容易误点）。
+                                        位置放在卡片这一层的 Grid、而不是缩略图 Border 里面——那边的 ClipToBounds=True
+                                        会把这颗按钮自己的投影裁掉（投影模糊半径 14 > 边距 8，四边都会被切）。
+                                        未加星标 ⇒ 点一下直接删（方便连续清理）；加过星标 ⇒ 先二次确认（见 Delete_Click）。
+                                    -->
+                                    <Button Grid.Row="0"
+                                            Content="&#xE74D;"
+                                            ToolTip="删除这条录制（加过星标的会先确认）"
+                                            Click="Delete_Click"
+                                            Effect="{StaticResource CardShadow}"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Top"
+                                            Margin="8">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                                                <Setter Property="Background" Value="#CCFFFFFF" />
+                                                <Setter Property="Visibility" Value="Hidden" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                                                                 Value="True">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+
                                     <!--  Metadata  -->
-                                    <StackPanel Grid.Row="1" Margin="16,14,16,16">
-                                        <TextBlock Text="{Binding Title}"
-                                                   FontSize="14"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{StaticResource TextPrimaryBrush}"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                            <TextBlock Foreground="{StaticResource TextMutedBrush}" FontSize="12">
-                                                <Run Text="{Binding StepCount, Mode=OneWay}" />
-                                                <Run Text=" 个步骤" />
-                                            </TextBlock>
-                                            <TextBlock Text=" · "
+                                    <Grid Grid.Row="1" Margin="16,14,16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Title}"
+                                                       FontSize="14"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                                <TextBlock Foreground="{StaticResource TextMutedBrush}" FontSize="12">
+                                                    <Run Text="{Binding StepCount, Mode=OneWay}" />
+                                                    <Run Text=" 个步骤" />
+                                                </TextBlock>
+                                                <TextBlock Text=" · "
                                                        Foreground="{StaticResource TextMutedBrush}"
                                                        FontSize="12" />
-                                            <TextBlock Text="{Binding UpdatedAt, StringFormat={}{0:yyyy年M月d日}}"
-                                                       Foreground="{StaticResource TextMutedBrush}"
-                                                       FontSize="12" />
+                                                <TextBlock Text="{Binding UpdatedAt, StringFormat={}{0:yyyy年M月d日}}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           FontSize="12" />
+                                            </StackPanel>
                                         </StackPanel>
-                                    </StackPanel>
+
+                                        <!--
+                                            星标（收藏 / 锁定）：卡片右下角。
+                                            三态由 DataTrigger 决定，不写任何代码分支：
+                                              ① 未加星 + 指针不在卡片上 ⇒ 不显示（避免每张卡都挂一颗灰星，视觉噪音）
+                                              ② 未加星 + 指针在卡片上   ⇒ 灰色（可点，提示"这里能收藏"）
+                                              ③ 已加星                  ⇒ 素材原色 #FF691A，常驻显示
+                                            星标只影响"删除时要不要二次确认"，不参与排序。
+                                        -->
+                                        <Button Grid.Column="1"
+                                                Click="ToggleStar_Click"
+                                                Width="26" Height="26" MinHeight="26"
+                                                VerticalAlignment="Bottom"
+                                                Margin="8,0,0,0"
+                                                ToolTip="加星标：加过星标的存档删除前需要确认">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                                                    <Setter Property="Visibility" Value="Hidden" />
+                                                    <Setter Property="Foreground" Value="{StaticResource StarIdleBrush}" />
+                                                    <Style.Triggers>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                                                                           Value="True" />
+                                                                <Condition Binding="{Binding IsStarred}" Value="False" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </MultiDataTrigger>
+                                                        <DataTrigger Binding="{Binding IsStarred}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                            <Setter Property="Foreground" Value="{StaticResource StarActiveBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                            <Path Data="{StaticResource StarGeometry}"
+                                                  Stretch="Uniform"
+                                                  Width="15" Height="15"
+                                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                        </Button>
+                                    </Grid>
                                 </Grid>
                             </Border>
                         </DataTemplate>

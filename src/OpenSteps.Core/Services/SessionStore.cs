@@ -67,9 +67,22 @@ public sealed class SessionStore : ISessionStorageService
             PersistStepImage(step, imagesDirectory, edited: true);
         }
 
-        // 原子写：先写临时文件，成功后再整体替换。
-        // 直接用 File.Create 会**立刻把旧文件截断成 0 字节**——一旦序列化中途失败/进程被杀，
-        // 就留下半截 JSON，读取时判定损坏 ⇒ 会话从存档里消失且原件已被覆盖，无法恢复。
+        // 原子写：见 WriteSessionJsonAsync（存盘与"只改元信息"共用同一份实现，避免两处写盘逻辑漂移）。
+        await WriteSessionJsonAsync(session, cancellationToken);
+
+        return GetSessionJsonPath(session.Id);
+    }
+
+    /// <summary>
+    /// 原子写 session.json：先写临时文件，成功后再整体替换。
+    ///
+    /// 为什么不能直接用 File.Create：它会**立刻把旧文件截断成 0 字节**——一旦序列化中途失败/进程被杀，
+    /// 就留下半截 JSON，读取时判定损坏 ⇒ 会话从存档里消失且原件已被覆盖，无法恢复。
+    ///
+    /// 单点实现：内容存盘（SaveCoreAsync）与仅改元信息（SetStarredAsync）都走这里。
+    /// </summary>
+    private async Task WriteSessionJsonAsync(RecordingSession session, CancellationToken cancellationToken)
+    {
         var jsonPath = GetSessionJsonPath(session.Id);
         var tempPath = jsonPath + ".tmp";
 
@@ -98,8 +111,6 @@ public sealed class SessionStore : ISessionStorageService
                 }
             }
         }
-
-        return jsonPath;
     }
 
     public async Task<RecordingSession?> LoadSessionAsync(Guid sessionId, CancellationToken cancellationToken = default)
@@ -192,6 +203,7 @@ public sealed class SessionStore : ISessionStorageService
                 UpdatedAt = session.UpdatedAt,
                 CompletedAt = session.CompletedAt,
                 StepCount = session.Steps.Count,
+                IsStarred = session.IsStarred,
                 ThumbnailPath = session.Steps.Select(step => step.EffectiveScreenshotPath).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path))
             });
         }
@@ -277,6 +289,34 @@ public sealed class SessionStore : ISessionStorageService
 
         session.Title = string.IsNullOrWhiteSpace(newTitle) ? "未命名文档" : newTitle.Trim();
         await SaveSessionAsync(session, cancellationToken);
+    }
+
+    /// <summary>
+    /// 设置星标（收藏 / 锁定）。
+    ///
+    /// 两点刻意为之：
+    /// ① **不刷新 UpdatedAt** —— 星标是元信息、不是内容修改。若刷新它，「按修改时间」排序会把卡片顶到最前，
+    ///    用户点一下星标就整列重排，属于没来由的副作用。
+    /// ② **不重写截图** —— 只动 session.json 一个文件（内容存盘才会重新落图），点星标不必等 IO。
+    /// </summary>
+    public async Task SetStarredAsync(Guid sessionId, bool isStarred, CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            var session = await LoadSessionAsync(sessionId, cancellationToken);
+            if (session is null || session.IsStarred == isStarred)
+            {
+                return;
+            }
+
+            session.IsStarred = isStarred;
+            await WriteSessionJsonAsync(session, cancellationToken);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     private void PersistStepImage(RecordedStep step, string imagesDirectory, bool edited)

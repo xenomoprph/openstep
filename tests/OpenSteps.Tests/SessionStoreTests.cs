@@ -108,6 +108,91 @@ public sealed class SessionStoreTests
     }
 
     [Fact]
+    public async Task SetStarredAsync_PersistsFlagWithoutTouchingUpdatedAt()
+    {
+        var root = CreateRoot();
+        var store = new SessionStore(root);
+        var session = new RecordingSession { Title = "Star Me" };
+        await store.SaveSessionAsync(session);
+        var before = (await store.LoadSessionAsync(session.Id))!.UpdatedAt;
+
+        await Task.Delay(20);
+        await store.SetStarredAsync(session.Id, true);
+
+        var loaded = await store.LoadSessionAsync(session.Id);
+        Assert.NotNull(loaded);
+        Assert.True(loaded.IsStarred);
+        // 星标是元信息：不刷新 UpdatedAt，否则「按修改时间」排序会把卡片顶到最前
+        Assert.Equal(before, loaded.UpdatedAt);
+    }
+
+    [Fact]
+    public async Task SetStarredAsync_CanUnstarAndIsIdempotent()
+    {
+        var root = CreateRoot();
+        var store = new SessionStore(root);
+        var session = new RecordingSession { Title = "Toggle" };
+        await store.SaveSessionAsync(session);
+
+        await store.SetStarredAsync(session.Id, true);
+        await store.SetStarredAsync(session.Id, true);   // 重复设置同一值：不得报错、不得改内容
+        Assert.True((await store.LoadSessionAsync(session.Id))!.IsStarred);
+
+        await store.SetStarredAsync(session.Id, false);
+        Assert.False((await store.LoadSessionAsync(session.Id))!.IsStarred);
+    }
+
+    [Fact]
+    public async Task ListSessionsAsync_ExposesStarredFlag()
+    {
+        var root = CreateRoot();
+        var store = new SessionStore(root);
+        var starred = new RecordingSession { Title = "Starred" };
+        var plain = new RecordingSession { Title = "Plain" };
+        await store.SaveSessionAsync(starred);
+        await store.SaveSessionAsync(plain);
+        await store.SetStarredAsync(starred.Id, true);
+
+        var sessions = await store.ListSessionsAsync();
+
+        Assert.True(sessions.Single(s => s.Title == "Starred").IsStarred);
+        Assert.False(sessions.Single(s => s.Title == "Plain").IsStarred);
+    }
+
+    [Fact]
+    public async Task LoadSessionAsync_TreatsMissingStarFlagAsUnstarred()
+    {
+        // 旧存档（本字段诞生前写的 session.json）里没有 isStarred —— 必须当成"未加星标"，
+        // 否则老存档一进来就被当成"已锁定"，删除时会莫名弹出确认框。
+        var root = CreateRoot();
+        var store = new SessionStore(root);
+        var session = new RecordingSession { Title = "Legacy Star", IsStarred = true };
+        await store.SaveSessionAsync(session);
+
+        var jsonPath = Path.Combine(root, session.Id.ToString("N"), "session.json");
+        var json = await File.ReadAllTextAsync(jsonPath);
+        var withoutFlag = System.Text.RegularExpressions.Regex.Replace(
+            json, "\"isStarred\"\\s*:\\s*(true|false),?", string.Empty);
+        Assert.DoesNotContain("isStarred", withoutFlag);
+        await File.WriteAllTextAsync(jsonPath, withoutFlag);
+
+        var loaded = await store.LoadSessionAsync(session.Id);
+
+        Assert.NotNull(loaded);
+        Assert.False(loaded.IsStarred);
+    }
+
+    [Fact]
+    public async Task SetStarredAsync_IgnoresUnknownSession()
+    {
+        var root = CreateRoot();
+        var store = new SessionStore(root);
+
+        // 不抛异常即可（存档已被删除时点星标，不应带崩界面）
+        await store.SetStarredAsync(Guid.NewGuid(), true);
+    }
+
+    [Fact]
     public async Task LoadSessionAsync_ReturnsNullForMissingOrCorruptSession()
     {
         var root = CreateRoot();

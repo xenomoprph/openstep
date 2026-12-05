@@ -123,18 +123,47 @@ public partial class SessionPickerWindow : Window, INotifyPropertyChanged
             return;
         }
 
-        var result = WinForms.MessageBox.Show(
-            $"确定删除“{summary.Title}”吗？\n\n这会从本机删除该存档文件夹，且无法恢复。",
-            "删除确认",
-            WinForms.MessageBoxButtons.YesNo,
-            WinForms.MessageBoxIcon.Warning);
-        if (result != WinForms.DialogResult.Yes)
+        // 只有"加过星标"的条目才二次确认：星标的语义就是"这一条别误删"。
+        // 未加星标的点一下即删 —— 清理几十条旧存档时不会被确认框拦住几十次。
+        if (summary.IsStarred)
         {
-            return;
+            var result = WinForms.MessageBox.Show(
+                $"“{summary.Title}”已加星标。\n\n确定删除吗？这会从本机删除该存档文件夹，且无法恢复。",
+                "删除已加星标的存档",
+                WinForms.MessageBoxButtons.YesNo,
+                WinForms.MessageBoxIcon.Warning);
+            if (result != WinForms.DialogResult.Yes)
+            {
+                return;
+            }
         }
 
         await _controller.DeleteSavedSessionAsync(summary.Id);
         await RefreshSessionsAsync();
+    }
+
+    /// <summary>
+    /// 切换星标。先改内存摘要让界面立刻变色，再落盘；
+    /// 写盘失败则回滚内存值——不能让界面显示"已收藏"而磁盘里其实没记下来。
+    /// </summary>
+    private async void ToggleStar_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not SessionSummary summary)
+        {
+            return;
+        }
+
+        var next = !summary.IsStarred;
+        summary.IsStarred = next;
+
+        try
+        {
+            await _controller.SetSessionStarredAsync(summary.Id, next);
+        }
+        catch (Exception)
+        {
+            summary.IsStarred = !next;
+        }
     }
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null)

@@ -1520,6 +1520,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         await _sessionStore.RenameSessionAsync(sessionId, title);
     }
 
+    /// <summary>
+    /// 切换存档星标（收藏 / 锁定）。
+    /// 只影响"删除时要不要二次确认"，不动步骤内容、不动排序时间。
+    /// </summary>
+    internal async Task SetSessionStarredAsync(Guid sessionId, bool isStarred)
+    {
+        await _sessionStore.SetStarredAsync(sessionId, isStarred);
+    }
+
     internal async Task DeleteSavedSessionAsync(Guid sessionId)
     {
         await _sessionStore.DeleteSessionAsync(sessionId);
