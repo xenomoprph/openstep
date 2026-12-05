@@ -386,10 +386,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             try
             {
-                // 步骤查看器可见时热键不启动录制：
-                // 开新录制请用界面上的「全新录制」按钮（热键只负责开/关当前录制）。
+                // 步骤查看器可见时，同一热键 = 全新录制（这是原有功能，不该因为修 bug 而砍掉）。
+                // 曾经这里出现"按 F9 停止后瞬间又冒出一个录制"，真因是一次开录创建了两个会话
+                // （ResetSession 被调用两次，已在 v0.4.6 修复），与本分支无关。
                 if (_editorWindow?.IsVisible == true && !wasRecording)
                 {
+                    await StartNewRecordingFromEditorAsync();
                     return;
                 }
 
@@ -783,11 +785,27 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         catch (Exception ex)
         {
+            // 记录失败原因：这一支会弹窗挡住界面，排查时看不到现场，必须留痕。
+            LogHotkeyRace($"启动录制失败：{ex.GetType().Name}: {ex.Message}");
+            try
+            {
+                System.IO.File.AppendAllText(
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_start_failure.txt"),
+                    $"{DateTimeOffset.Now:O}\n{ex}\n\n");
+            }
+            catch (Exception)
+            {
+                // 日志失败不阻塞错误提示
+            }
+
             _isRecording = false;
             _isPaused = false;
             RefreshRecordingStatus();
             HideRecordingTray();
-            Show();
+            if (!_mainWindowClosed)
+            {
+                Show();
+            }
             WinForms.MessageBox.Show($"无法开始录制：\n{ex.Message}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Error);
             return;
         }

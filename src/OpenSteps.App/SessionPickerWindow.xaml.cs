@@ -24,6 +24,16 @@ public partial class SessionPickerWindow : Window, INotifyPropertyChanged
         DataContext = this;
         Loaded += async (_, _) => await RefreshSessionsAsync();
         Closed += (_, _) => _controller.SessionPickerClosed(this);
+
+        // 重新可见时自动刷新：录制结束会产生新会话，而本窗口只是被挡在后面、
+        // 并未关闭，不刷新就会一直显示打开时的旧列表。
+        IsVisibleChanged += async (_, _) =>
+        {
+            if (IsVisible)
+            {
+                await RefreshSessionsAsync();
+            }
+        };
     }
 
     public ObservableCollection<SessionSummary> Sessions { get; }
