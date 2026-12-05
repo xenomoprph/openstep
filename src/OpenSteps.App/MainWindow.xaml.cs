@@ -59,6 +59,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// 每记录一步都会因「清单文件还没写出」把步骤列表整个清空（v0.3.3 引入的严重回归）。
     /// </summary>
     private bool _sessionHasBegun;
+
+    /// <summary>主窗口是否已被关闭。关闭后的 WPF 窗口**永远不能再 Show**（会抛异常）。</summary>
+    private bool _mainWindowClosed;
     private readonly ScrollAggregator _scrollAggregator = new();
     private DispatcherTimer? _scrollFlushTimer;
     private int _lastScrollX;
@@ -703,10 +706,39 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         await Task.CompletedTask;
     }
 
+    /// <summary>
+    /// 点击是否落在本程序自己的窗口上（工具栏、步骤查看器、录制存档、通知等）。
+    ///
+    /// 历史缺陷：这里曾写死 `return false`，于是**录制期间操作自己的界面也会被记成步骤**
+    /// （实测一条 89 步的记录里大半是「滚动（在"步骤查看器"上）」）。
+    /// 判定方式：取点下窗口所属进程，与本进程一致即忽略。
+    /// 两个 API 都是微秒级，可在低级鼠标钩子回调里安全调用。
+    /// </summary>
     private bool ShouldIgnoreClick(int x, int y)
     {
-        return false;
+        try
+        {
+            var hwnd = WindowFromPointNative(new System.Drawing.Point(x, y));
+            if (hwnd == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            GetWindowThreadProcessId(hwnd, out var processId);
+            return processId == (uint)Environment.ProcessId;
+        }
+        catch (Exception)
+        {
+            return false;
+
+        }
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPointNative([System.Runtime.InteropServices.In] System.Drawing.Point point);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
     /// <summary>滚轮事件先累积，600 毫秒无新事件才合并成一条步骤（否则滚一下会生成几十条）。</summary>
     private void MouseHook_ScrollCaptured(object? sender, ScrollCapturedEventArgs e)
@@ -1781,11 +1813,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         await SaveSessionAsync(showMessage: false);
         _editorWindow?.Hide();
-        // 同时把录制主界面显示出来：用户从存档页返回后可能还要继续录制等操作，
-        // 否则主界面隐藏着，用户会找不到入口。
-        Show();
-        Activate();
-        RefreshRecordingStatus();
+
+        // 主窗口可能已被用户点 X 关闭。WPF 里关闭后的窗口不能再 Show（会抛异常，
+        // 表现为「返回录制存档」按钮毫无反应、托盘也无响应）——此时只显示存档界面即可。
+        if (!_mainWindowClosed)
+        {
+            Show();
+            Activate();
+            RefreshRecordingStatus();
+        }
+
         await ShowSessionPickerAsync();
     }
 
@@ -1794,8 +1831,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         await SaveSessionAsync(showMessage: false);
         _editorWindow?.Hide();
         ResetSession();
-        Show();
-        Activate();
+        if (!_mainWindowClosed)
+        {
+            Show();
+            Activate();
+        }
         RefreshRecordingStatus();
     }
 
@@ -1854,6 +1894,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
+        _mainWindowClosed = true;
         try
         {
             var stack = Environment.StackTrace;

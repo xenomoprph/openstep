@@ -18,14 +18,9 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
-        try
-        {
-            SetCurrentProcessExplicitAppUserModelID("OpenSteps.StepRecorder");
-        }
-        catch
-        {
-            // 设置失败不影响主流程（只是通知标题会退化）
-        }
+        // 刻意不设置 AppUserModelID：本程序是免安装单文件，没有带 AUMID 的开始菜单快捷方式，
+        // 系统解析不到显示名时会把原始标识字符串直接显示出来（那串 .□□□0003000000… 乱码）。
+        // 不设置时，通知标题取 exe 的文件说明（部署版本为「步骤记录器」）。
 
         DispatcherUnhandledException += (_, args) =>
         {
