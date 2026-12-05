@@ -68,6 +68,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     /// <summary>关窗保存是否已在进行中（防止保存期间再次点 X 而重复进入保存分支）。</summary>
     private bool _closingSaveStarted;
+
+    /// <summary>录制状态正在切换（启动/停止进行中）——防止热键连按或按钮连点造成并发启停。</summary>
+    private bool _recordingTransition;
+
+    /// <summary>上一次录制状态变化的时刻，用于热键冷却（避免同一次动作被响应两次）。</summary>
+    private DateTimeOffset _recordingStateChangedAt = DateTimeOffset.MinValue;
+
+    private const int HotkeyCooldownMs = 700;
     private readonly ScrollAggregator _scrollAggregator = new();
     private DispatcherTimer? _scrollFlushTimer;
     private int _lastScrollX;
@@ -181,7 +189,22 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void StartRecording_Click(object sender, RoutedEventArgs e)
     {
-        await BeginFreshRecordingAsync();
+        // 防连点：两次快速点击会并发进入启动流程，产生两个录制状态
+        if (_recordingTransition || _isRecording)
+        {
+            return;
+        }
+
+        _recordingTransition = true;
+        try
+        {
+            await BeginFreshRecordingAsync();
+        }
+        finally
+        {
+            _recordingTransition = false;
+            _recordingStateChangedAt = DateTimeOffset.Now;
+        }
     }
 
     private void MoveControl_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -337,22 +360,46 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         // 用 InvokeAsync 调度到界面线程，避免 async void  lambda 的异常逃逸，
         // 也避免同步 Invoke 在界面线程忙时阻塞钩子回调。
+        // 冷却：刚完成一次启停后短时间内不再响应，
+        // 避免"停止那一下"被同一串按键事件重复响应成"又开一个录制"。
+        if ((DateTimeOffset.Now - _recordingStateChangedAt).TotalMilliseconds < HotkeyCooldownMs)
+        {
+            return;
+        }
+
         _ = Dispatcher.InvokeAsync(async () =>
         {
-            // 步骤查看界面可见时，同一快捷键 = 全新录制（先保存当前会话再新建）。
-            if (_editorWindow?.IsVisible == true && !_isRecording)
+            if (_recordingTransition)
             {
-                await StartNewRecordingFromEditorAsync();
                 return;
             }
 
-            if (_isRecording)
+            // 步骤查看器可见时，热键**不再开始新录制**。
+            // 历史缺陷：这里曾是"查看器可见 ⇒ 全新录制"，于是
+            // "按 F9 停止 → 查看器弹出 → 再按 F9" 就变成"停止又立刻重启"的死循环
+            //（用户实测：只能靠托盘菜单的"停止录制"才退出）。
+            // 现在语义收敛为：热键只负责"开/关录制"，查看器里想开新录制请用界面上的「全新录制」按钮。
+            if (_editorWindow?.IsVisible == true && !_isRecording)
             {
-                await StopRecordingAsync();
+                return;
             }
-            else
+
+            _recordingTransition = true;
+            try
             {
-                await BeginFreshRecordingAsync();
+                if (_isRecording)
+                {
+                    await StopRecordingAsync();
+                }
+                else
+                {
+                    await BeginFreshRecordingAsync();
+                }
+            }
+            finally
+            {
+                _recordingTransition = false;
+                _recordingStateChangedAt = DateTimeOffset.Now;
             }
         });
     }
@@ -1931,27 +1978,59 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// </summary>
     internal async Task StartNewRecordingFromPickerAsync()
     {
-        if (Steps.Count > 0)
+        if (_recordingTransition || _isRecording)
         {
-            await SaveSessionAsync(showMessage: false);
+            return;
         }
 
-        ResetSession();
-        await StartRecordingAsync();
+        _recordingTransition = true;
+        try
+        {
+            if (Steps.Count > 0)
+            {
+                await SaveSessionAsync(showMessage: false);
+            }
+
+            ResetSession();
+            await StartRecordingAsync();
+        }
+        finally
+        {
+            _recordingTransition = false;
+            _recordingStateChangedAt = DateTimeOffset.Now;
+        }
     }
 
     internal async Task StartNewRecordingFromEditorAsync()
     {
-        if (Steps.Count > 0)
+        if (_recordingTransition || _isRecording)
         {
-            await SaveSessionAsync(showMessage: false);
+            return;
         }
 
-        _editorWindow?.Hide();
-        ResetSession();
-        Show();
-        Activate();
-        await StartRecordingAsync();
+        _recordingTransition = true;
+        try
+        {
+            if (Steps.Count > 0)
+            {
+                await SaveSessionAsync(showMessage: false);
+            }
+
+            _editorWindow?.Hide();
+            ResetSession();
+            if (!_mainWindowClosed)
+            {
+                Show();
+                Activate();
+            }
+
+            await StartRecordingAsync();
+        }
+        finally
+        {
+            _recordingTransition = false;
+            _recordingStateChangedAt = DateTimeOffset.Now;
+        }
     }
 
     internal async Task StartRecordingFromEditorAsync()
