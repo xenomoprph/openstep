@@ -163,7 +163,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         // 空闲轮询：没在打字时也隔一会儿看一眼输入框。
         // 目的：给"下一段输入"准备一个可靠的基线——第一次按键时才去读，往往已经晚了。
-        _idleFieldTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+        _idleFieldTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
         _idleFieldTimer.Tick += async (_, _) => await PollIdleFieldTextAsync();
 
         _typingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
