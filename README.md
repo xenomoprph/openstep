@@ -1,72 +1,142 @@
-# OpenSteps 中文版
+# 步骤记录器（OpenSteps 中文版）
 
-> 本分支是基于上游 [ebanez8/openstep](https://github.com/ebanez8/openstep) 的中文改造版，版本 1.0.0-zh。
+把一次操作过程录成图文并茂的操作指南：按一下开始，正常操作，再按一下停止——每一步的截图与名称都会自动记录下来，导出的 Markdown 可直接作为操作手册。
 
-## 中文版改了什么
+> 基于 [ebanez8/openstep](https://github.com/ebanez8/openstep) 的中文改造版。
+> 界面、提示、自动生成的步骤标题、导出文档全部为中文，并按中文语序重写（例：「点击"保存"」「在"搜索"输入框中输入」「按下 Ctrl+S」）。
 
-1. **全中文界面**：窗口按钮、提示、错误弹窗、托盘状态、自动生成的步骤标题、导出的文档标题与落款，全部汉化并按中文语序重写（例如“点击“保存”按钮”“在“搜索”输入框中输入”“按下 Ctrl+S”）。
-2. **可自定义全局快捷键**：默认 F9，按一下开始录制、再按一下停止；窗口隐藏后依然有效。点工具栏上显示当前键（如 F9）的按钮，再按下想用的键即可修改，支持 F1-F12 或 Ctrl/Alt/Shift + 字母。设置保存在 `%LOCALAPPDATA%/OpenSteps/settings.json`。
-3. **术语自然化**：“导出指南”改为“生成文档”，默认标题为“操作记录 12月3日 13：26”。时间用中文全角冒号，保证界面与导出文件名一致。
-
-## 使用
-
-下载 Releases 里的 `步骤记录器-中文版.exe`（单文件自包含，无需预装 .NET），双击运行后屏幕底部出现悬浮工具栏：
-- 最左侧横线＝拖拽柄（用于移动工具栏，**不是菜单**）
-- 截图模式下拉 → 开始 / 暂停 / 停止 → 测试截图 → 已保存的指南 → 快捷键按钮 → 关闭
-
-未做数字签名，Windows SmartScreen 首次启动可能提示，属正常现象。
-
-## 构建与测试
-
-```bash
-dotnet build OpenSteps.sln -c Release
-dotnet test OpenSteps.sln -c Release
-dotnet publish src/OpenSteps.App/OpenSteps.App.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./publish-single
-```
-
-需要 .NET 8 SDK。测试基线：71/71 通过。
-
-## 项目文档
-
-- [上手指南](上手指南.md) — 环境、构建、运行、常见坑
-- [项目状态快照](项目状态快照.md) — 版本、进度、风险
-- [需求与规划](需求与规划.md) — 功能清单与变更
-- [技术规格与规范](技术规格与规范.md) — 架构、硬规则、永久坑
-- [决策记录](决策记录.md) — 决策与理由
-- [历史对话](历史对话.md) — 时间线流水
-
-## 已知限制
-
-- 快捷键只接受 F1-F12 或 Ctrl/Alt/Shift + 字母，避免日常打字误触。
-- 这是 fork 改造，上游更新不会自动合并。
-- 改造前录制的旧会话标题保持原样，不影响使用。
+<p align="center">
+  <img src="img/initial.png" alt="录制前的工具栏" width="720" />
+  <br />
+  <em>录制前的工具栏</em>
+</p>
 
 ---
 
-## 以下为上游原版说明（英文）
+## 功能
 
-# OpenSteps
+### 录制
+
+- **全局快捷键**：默认 `F9`，开/关切换，主窗口隐藏后依然有效
+- **一次专注录一件事**：触发录制时自动收起本程序所有窗口、只留托盘，画面里不混入自己的界面
+- **自动截图**：支持「整个屏幕」与「仅活动窗口」两种取景方式
+- **可记录的操作**
+
+  | 类型 | 说明 |
+  |---|---|
+  | 点击 / 双击 / 右键 | 含 Ctrl / Shift / Alt 组合点击 |
+  | 拖拽 | 拆成「按住…」+「在…松开」两步 |
+  | 长按 | 按住超过 0.4 秒单独成条 |
+  | 滚轮 | 按方向与格数记录，正负滚动自动抵消 |
+  | 文字输入 | 合并连续输入；**默认不保存具体内容** |
+  | 快捷键组合 | Alt+Tab、Ctrl+S、Shift+Tab、F1–F12 等 |
+
+- **自动忽略**：对桌面、任务栏，以及本程序自身界面的操作不会进入记录
+
+### 步骤命名
+
+优先记录「点到了什么」，取不到再逐级回退：
+
+```
+具体文字（点行首、行尾都能取到那一段）
+    ↓ 取不到时
+所在行
+    ↓
+容器名称（按钮、列表项、输入框…）
+    ↓
+窗口标题 → 进程名
+```
+
+### 整理与导出
+
+- **步骤查看器**：改标题、调整顺序、删除、替换截图、加标注（红圈 / 蓝圈）
+- **录制存档**：浏览历史记录，可按「录制时间」或「修改时间」排序；**编辑任意记录都不会打乱录制顺序**
+- **导出**：Markdown（含截图与相对链接），整个文件夹可独立分享
+
+---
+
+## 使用
+
+下载 Releases 中的 `步骤记录器-中文版.exe`（单文件自包含，无需预装 .NET），双击运行后屏幕底部出现悬浮工具栏。
+
+| 位置 | 作用 |
+|---|---|
+| 最左侧横线 | 拖拽柄，按住可移动工具栏（**不是菜单**） |
+| 截图模式 | 整个屏幕 / 仅活动窗口 |
+| 圆形按钮 | 开始 · 暂停 · 停止 |
+| 测试截图 | 立即截一张，确认取景范围 |
+| 录制存档 | 浏览历史记录，也可直接开始一次新录制 |
+| 快捷键 | 显示当前热键，点一下再按新键即可修改 |
+| 关闭 | 退出程序 |
+
+### 快捷键
+
+默认 `F9`，可改为 `F1`–`F12` 或 `Ctrl / Alt / Shift + 字母`。
+设置保存在 `%LOCALAPPDATA%\OpenSteps\settings.json`。
+
+| 场景 | 行为 |
+|---|---|
+| 未录制时按下 | 开始录制（收起所有窗口，只留托盘） |
+| 录制中按下 | 停止录制，并打开步骤查看器 |
+
+程序同一时间只运行一个实例：重复启动会把已打开的窗口调到前台，不会产生第二个进程。
+
+---
+
+## 隐私
+
+- 完全本地运行：无需账号、不上传截图、不含遥测
+- 录制内容保存在 `%LOCALAPPDATA%\OpenSteps\Sessions`，每条记录含 `session.json` 与截图
+- **默认不保存输入的文字内容**，只记录「发生了一次输入」
+- 截图可能仍包含敏感信息，分享前请逐张确认；可用裁剪与遮罩处理
+
+---
+
+## 构建
+
+需要 .NET 8 SDK（含 Windows Desktop 运行时）。
+
+```bash
+dotnet build OpenSteps.sln -c Release
+dotnet test  OpenSteps.sln -c Release
+dotnet publish src/OpenSteps.App/OpenSteps.App.csproj \
+  -c Release -r win-x64 --self-contained \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+  -o ./publish-single
+```
+
+产物 `publish-single/OpenSteps.App.exe` 即发布用的 `步骤记录器-中文版.exe`。测试 90 项全绿。
+
+---
+
+## 已知限制
+
+- **自绘界面**（Canvas、游戏、部分 Electron 应用）不向系统暴露控件信息，只能记录到整块区域
+- **非 125% 缩放**的屏幕上，个别控件尺寸可能有 1 像素级偏差（不影响功能）
+- **提权程序**（以管理员运行的应用）在未提权时可能拦截图与控件信息
+- **未做数字签名**，Windows SmartScreen 首次启动会提示，属正常现象
+- 仅面向 Windows 桌面场景
+
+---
+
+## 致谢与许可
+
+- 上游项目：[ebanez8/openstep](https://github.com/ebanez8/openstep)
+- 许可：[MIT](LICENSE)
+
+<details>
+<summary>上游原版说明（英文，保留备查）</summary>
+
+### OpenSteps
 
 > [!WARNING]
 > OpenSteps is an early Windows beta. It is usable for local workflow capture, but you should review every screenshot before sharing or exporting a guide.
 
-<p align="center"><strong>A Windows-native recorder for turning desktop workflows into clean step-by-step guides.</strong></p>
+**A Windows-native recorder for turning desktop workflows into clean step-by-step guides.**
 
 OpenSteps records what you do on Windows, captures screenshots and click context, then turns the result into an editable guide you can export as Markdown or HTML. It is built for support docs, onboarding notes, internal SOPs, QA repro steps, and tutorials where you want a local tool instead of a cloud recorder.
 
-<p align="center">
-  <img src="img/initial.png" alt="OpenSteps before recording" width="720" />
-  <br />
-  <em>OpenSteps before recording</em>
-</p>
-
-<p align="center">
-  <img src="img/guide.png" alt="OpenSteps guide editor" width="720" />
-  <br />
-  <em>Editing a captured guide</em>
-</p>
-
-## What It Does
+#### What It Does
 
 - Records desktop workflows with global click, right-click, and double-click capture.
 - Captures screenshots, click highlights, active-window metadata, and UI Automation context.
@@ -74,121 +144,18 @@ OpenSteps records what you do on Windows, captures screenshots and click context
 - Skips OpenSteps UI, taskbar, and system-tray clicks so recordings stay focused on the real workflow.
 - Saves recordings locally as editable sessions.
 - Lets you rename guides, edit step titles and descriptions, reorder steps, delete steps, and insert manual steps.
-- Lets you capture a screenshot for a manual step.
 - Supports screenshot redaction, cropping, annotations, and screenshot replacement before export.
-- Collapses long step cards so larger recordings are easier to edit.
 - Exports portable Markdown or HTML guides with relative image links.
 
-## Why It Exists
+#### Privacy
 
-Windows Steps Recorder was useful, but it is dated and limited. OpenSteps is a modern local-first replacement for people who need to document Windows workflows quickly without uploading screenshots, installing a browser extension, or using a SaaS account.
+OpenSteps runs locally. It does not require an account, does not upload screenshots, and does not include telemetry. Recordings are saved under `%LOCALAPPDATA%\OpenSteps\Sessions`.
 
-OpenSteps is especially useful for:
-
-- IT support guides.
-- Internal process documentation.
-- QA reproduction steps.
-- Customer support walkthroughs.
-- Training and onboarding material.
-- Personal notes for repeated desktop tasks.
-
-## Download
-
-Download the latest `OpenSteps-*-win-x64.zip` from [GitHub Releases](https://github.com/ebanez8/openstep/releases), extract it, and run:
-
-```text
-OpenSteps.App.exe
-```
-
-The Windows x64 release is self-contained, so the .NET runtime does not need to be installed separately.
-
-OpenSteps is not code-signed yet. Windows SmartScreen may warn on first launch.
-
-## Export
-
-OpenSteps exports a portable folder containing the guide file and ordered screenshots:
-
-```text
-Exported Guide/
-guide.md
-guide.html
-images/
-step-001.png
-step-002.png
-step-003.png
-```
-
-Markdown and HTML exports use relative links such as:
-
-```markdown
-![Step 1](images/step-001.png)
-```
-
-The exported guide does not link back to `%LOCALAPPDATA%`, so you can move or share the export folder as a self-contained guide.
-
-## Privacy
-
-OpenSteps runs locally. It does not require an account, does not upload screenshots, and does not include telemetry.
-
-Recordings are saved under:
-
-```text
-%LOCALAPPDATA%\OpenSteps\Sessions
-```
-
-Each saved session contains a `session.json` file and local screenshots. You can reopen, rename, edit, delete, and export sessions again.
-
-Screenshot modes affect how much screen content is captured:
-
-- **Full desktop** captures all visible monitors.
-- **Active window only** captures the foreground window when possible.
-
-If active-window capture fails, OpenSteps falls back to full-desktop capture so the step is not lost. Screenshots can still contain private data, so review every step before sharing a guide. Use crop and redaction to remove irrelevant or sensitive areas.
-
-The guide editor can import or paste a replacement screenshot when active-window capture grabs the wrong image. Screenshot annotations include rectangles, arrows, semi-transparent highlights, and sequential number or letter markers. Annotation edits are baked into a new PNG copy in the session images folder, so the original captured screenshot is not overwritten.
-
-OpenSteps detects that typing happened, but it does not store typed characters by default. Safe keys such as `Enter`, `Tab`, and shortcuts like `Ctrl+S` may be recorded as documentation steps. Password and secure fields are treated cautiously.
-
-## Build From Source
-
-Requirements:
-
-- Windows 10 or newer.
-- .NET 8 SDK with Windows Desktop runtime.
-
-Build and run:
-
-```powershell
-dotnet build OpenSteps.sln
-dotnet run --project src\OpenSteps.App\OpenSteps.App.csproj
-```
-
-Run tests:
-
-```powershell
-dotnet test OpenSteps.sln
-```
-
-## Known Limits
+#### Known Limits
 
 - Elevated/admin apps may block hooks, screenshots, or metadata unless OpenSteps is also elevated.
 - Some apps expose little or no UI Automation metadata; screenshots and click coordinates should still work.
 - Active-window capture depends on Windows reporting usable window bounds.
 - Full-screen apps and protected content may interfere with screenshot capture.
-- Active-window capture may fall back to full-desktop capture when a window cannot be captured safely.
-- The app is Windows-first and currently targets local desktop workflows only.
 
-## Roadmap
-
-- More reliable capture around unusual shell surfaces.
-- Better generated titles from UI Automation metadata.
-- More editor polish for long guides.
-- Richer HTML export styling.
-
-## Contributing
-
-See [AGENTS.md](AGENTS.md) for repository guidelines. Keep changes focused, add tests for core behavior, and include manual verification notes for capture or WPF UI changes.
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+</details>
