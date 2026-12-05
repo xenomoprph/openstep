@@ -3,11 +3,35 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:OpenSteps.App"
         Title="步骤查看器"
-        PreviewMouseDown="Window_PreviewMouseDown" Width="1160" Height="780" MinWidth="940" MinHeight="620"
+        PreviewMouseDown="Window_PreviewMouseDown" PreviewMouseMove="Window_PreviewMouseMove" Width="1160" Height="780" MinWidth="940" MinHeight="620"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource AppBackgroundBrush}">
     <Window.Resources>
         <local:FileImageConverter x:Key="FileImageConverter" />
+        <local:TaskTintConverter x:Key="TaskTint" />
+
+        <!--  悬浮目录里的小色块按钮（与左栏数字徽章同尺寸，视觉上像"钉住的徽章"）  -->
+        <Style x:Key="TaskDockButton" TargetType="Button">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="999">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
         <!--  Small "chip" used for action-type pills.  -->
         <Style x:Key="Chip" TargetType="Border">
@@ -166,19 +190,35 @@
 
                                 <!--  Step rail with number badge and connecting line  -->
                                 <Grid Grid.Column="0">
+                                    <!--  层级线：颜色＝本步所属任务；未划分任务时保持原来的浅灰  -->
                                     <Rectangle Width="2"
-                                               Fill="{StaticResource BorderSoftBrush}"
+                                               Fill="{Binding EffectiveTaskColorIndex, Converter={StaticResource TaskTint}, ConverterParameter=line}"
                                                HorizontalAlignment="Center"
                                                VerticalAlignment="Stretch"
                                                Margin="0,8,0,0" />
-                                    <Border Width="34" Height="34"
-                                            Background="{StaticResource PanelBackgroundBrush}"
-                                            BorderBrush="{StaticResource BorderBrush}"
+
+                                    <!--
+                                        数字徽章：任务分段的入口。
+                                          左键＝设为任务起点（已激活则不再重复激活）
+                                          双击＝设为起点并进入任务名编辑
+                                          右键＝取消起点（这一段并入上一个任务）
+                                        悬浮 400ms 出提示，鼠标一移动就收起（见代码 Window_PreviewMouseMove）。
+                                    -->
+                                    <Border x:Name="StepBadge"
+                                            Width="34" Height="34"
+                                            Background="{Binding TaskStartTintIndex, Converter={StaticResource TaskTint}, ConverterParameter=fill}"
+                                            BorderBrush="{Binding TaskStartTintIndex, Converter={StaticResource TaskTint}, ConverterParameter=accent}"
                                             BorderThickness="1"
                                             CornerRadius="999"
                                             HorizontalAlignment="Center"
                                             VerticalAlignment="Top"
-                                            Margin="0,8,0,0">
+                                            Margin="0,8,0,0"
+                                            Cursor="Hand"
+                                            Tag="StepBadge"
+                                            MouseLeftButtonDown="StepBadge_MouseLeftButtonDown"
+                                            MouseRightButtonUp="StepBadge_MouseRightButtonUp"
+                                            MouseEnter="StepBadge_MouseEnter"
+                                            MouseLeave="StepBadge_MouseLeave">
                                         <TextBlock Text="{Binding Index}"
                                                    FontWeight="SemiBold"
                                                    FontSize="13"
@@ -222,6 +262,33 @@
                                                            VerticalAlignment="Center"
                                                            Margin="10,0,0,0" />
                                             </StackPanel>
+
+                                            <!--
+                                                任务名编辑：双击数字徽章后出现在这里（不在 34px 小圆里编辑——那里放不下）。
+                                                Enter / 点别处＝保存，Esc＝放弃。只有"正在编辑的那一步"才会显示。
+                                            -->
+                                            <TextBox Grid.Column="1"
+                                                     Tag="TaskTitleEditor"
+                                                     Text="{Binding TaskTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     KeyDown="TaskTitleEditor_KeyDown"
+                                                     LostKeyboardFocus="TaskTitleEditor_LostKeyboardFocus"
+                                                     Margin="16,0,16,0"
+                                                     Padding="10,5"
+                                                     FontSize="14"
+                                                     FontWeight="SemiBold"
+                                                     VerticalAlignment="Center"
+                                                     ToolTip="给这段任务起个名字；Enter 保存，Esc 放弃">
+                                                <TextBox.Style>
+                                                    <Style TargetType="TextBox">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsTaskTitleEditing}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBox.Style>
+                                            </TextBox>
 
                                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                                 <Button Content="&#xE70F;"
@@ -362,6 +429,56 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
+
+                <!--
+                    悬浮目录：任务起点一旦滚出视口顶部，就在左栏原地"钉"成一个小色块，
+                    点一下跳回该任务起点（上百步的连续录制里这是唯一的快速回跳入口）。
+                    位置与左栏徽章对齐（列表左内边距 28 + 轨道 56 的中点 - 17）。
+                -->
+                <!--
+                    悬浮目录：任务起点一旦滚出视口顶部，就在左栏**外侧空白区**钉成一个小色块
+                    （不压住左栏徽章，否则滚到顶部的那几步就点不动了），点一下跳回该任务起点。
+                -->
+                <StackPanel x:Name="TaskDock"
+                            Panel.ZIndex="5"
+                            Width="30"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Margin="3,32,0,0" />
+
+
+                <!--
+                    数字徽章的悬浮提示：显示当前状态＋三种操作；鼠标一移动就收起。
+                    用**窗口内浮层**而不是 Popup：Popup 是独立窗口，位置/宽度在虚拟化列表里很难稳住，
+                    而且会被截图/层级裁掉；窗口内浮层的位置由徽章的相对坐标直接算，所见即所得。
+                -->
+                <Border x:Name="TaskHintPanel"
+                        Panel.ZIndex="9"
+                        Width="264"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Visibility="Collapsed"
+                        Background="{StaticResource PanelBackgroundBrush}"
+                        BorderBrush="{StaticResource BorderSoftBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="12,9">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#1F2937" BlurRadius="12" ShadowDepth="2" Opacity="0.12" />
+                    </Border.Effect>
+                    <StackPanel>
+                        <TextBlock x:Name="TaskHintTitle"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   TextWrapping="Wrap" />
+                        <TextBlock x:Name="TaskHintBody"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,5,0,0" />
+                    </StackPanel>
+                </Border>
         </Grid>
     </DockPanel>
 </Window>

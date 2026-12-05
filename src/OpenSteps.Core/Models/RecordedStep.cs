@@ -144,6 +144,33 @@ public sealed class RecordedStep
 
     public string? UserDescription { get; set; }
 
+    // ────────── 任务分段（步骤查看器里为一连串步骤划分"大任务"） ──────────
+
+    /// <summary>是否为一个任务的**起点**。段界＝本步 → 下一处起点之前；旧档缺该字段＝false。</summary>
+    public bool IsTaskStart { get; set; }
+
+    /// <summary>任务名（只在起点上有意义；未命名时导出用「任务 N」占位）。</summary>
+    public string? TaskTitle { get; set; }
+
+    /// <summary>任务颜色在色板里的编号（0 起，-1＝未分配）。只存编号不存色值，换配色主题改一处即可。</summary>
+    public int TaskColorIndex { get; set; } = -1;
+
+    /// <summary>视图用：本步所属任务的颜色编号（-1＝未分组）。由 TaskSegmenter 刷新，**不入库**。</summary>
+    [JsonIgnore]
+    public int EffectiveTaskColorIndex { get; set; } = -1;
+
+    /// <summary>视图用：本步所属任务名（未分组为 null）。由 TaskSegmenter 刷新，**不入库**。</summary>
+    [JsonIgnore]
+    public string? EffectiveTaskTitle { get; set; }
+
+    /// <summary>视图用：只有"起点且已分配颜色"才染色；其余 -1。由 TaskSegmenter 刷新，**不入库**。</summary>
+    [JsonIgnore]
+    public int TaskStartTintIndex { get; set; } = -1;
+
+    /// <summary>视图用：是否正在编辑任务名（纯界面态，**不入库**）。</summary>
+    [JsonIgnore]
+    public bool IsTaskTitleEditing { get; set; }
+
     public string? CaptureError { get; set; }
 
     public bool ScreenshotCaptured { get; set; }

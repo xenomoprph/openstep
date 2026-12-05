@@ -1,6 +1,5 @@
 using OpenSteps.Core.Models;
 using System.Text;
-using System.Text.Encodings.Web;
 
 namespace OpenSteps.Core.Services;
 
@@ -121,9 +120,12 @@ public sealed class MarkdownExporter
 
     private static string BuildHtml(RecordingSession session)
     {
+        var segments = TaskSegmenter.Build(session.Steps);
+        var hasTasks = segments.Count > 0;
+
         var html = new StringBuilder();
         html.AppendLine("<!doctype html>");
-        html.AppendLine("<html lang=\"en\">");
+        html.AppendLine("<html lang=\"zh-CN\">");
         html.AppendLine("<head>");
         html.AppendLine("<meta charset=\"utf-8\">");
         html.AppendLine("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
@@ -131,30 +133,39 @@ public sealed class MarkdownExporter
         html.AppendLine("<style>");
         html.AppendLine("body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-height:1.55;color:#18232b;background:#f8fcfd;margin:0;padding:40px}");
         html.AppendLine("main{max-width:900px;margin:0 auto;background:#fff;border:1px solid #d7e7ed;border-radius:14px;padding:34px}");
-        html.AppendLine("h1{margin-top:0;font-size:32px} h2{margin-top:34px;border-top:1px solid #d7e7ed;padding-top:24px}");
+        html.AppendLine("h1{margin-top:0;font-size:32px} h2{margin-top:34px;border-top:1px solid #d7e7ed;padding-top:24px} h3{margin-top:26px;font-size:18px}");
         html.AppendLine("img{max-width:100%;border:1px solid #d7e7ed;border-radius:10px;background:#eef7fa}");
         html.AppendLine("p{white-space:pre-wrap}");
+        html.AppendLine(".guide{background:#f6f9fb;border:1px solid #e3e7ee;border-radius:10px;padding:14px 18px;font-size:13px;color:#5a6573}");
+        html.AppendLine(".guide ul{margin:8px 0 0;padding-left:20px} .guide li{margin:4px 0}");
         html.AppendLine("</style>");
         html.AppendLine("</head>");
         html.AppendLine("<body><main>");
         html.AppendLine($"<h1>{Encode(string.IsNullOrWhiteSpace(session.Title) ? "未命名文档" : session.Title.Trim())}</h1>");
-        html.AppendLine("<p>Created with OpenSteps.</p>");
+        html.AppendLine(ExportReadingGuide.BuildHtml(hasTasks));
 
-        for (var i = 0; i < session.Steps.Count; i++)
+        if (!hasTasks)
         {
-            var step = session.Steps[i];
-            var number = i + 1;
-            var title = string.IsNullOrWhiteSpace(step.DisplayTitle) ? $"第 {number} 步" : step.DisplayTitle;
-            html.AppendLine($"<h2>第 {number} 步：{Encode(title)}</h2>");
-            var screenshotPath = GetExportScreenshotPath(step);
-            if (!string.IsNullOrWhiteSpace(screenshotPath) && File.Exists(screenshotPath))
+            for (var i = 0; i < session.Steps.Count; i++)
             {
-                html.AppendLine($"<p><img src=\"images/step-{number:000}.png\" alt=\"第 {number} 步\"></p>");
+                AppendHtmlStep(html, session.Steps[i], i + 1, "h2");
             }
 
-            if (!string.IsNullOrWhiteSpace(step.UserDescription))
+            html.AppendLine("</main></body></html>");
+            return html.ToString();
+        }
+
+        var unnamedOrdinal = 0;
+        foreach (var segment in segments)
+        {
+            var heading = segment.IsUnassigned
+                ? $"未分组步骤{RangeSuffix(segment)}"
+                : $"{TaskSegmenter.ResolveTitle(segment, string.IsNullOrWhiteSpace(segment.Title) ? ++unnamedOrdinal : 0)}{RangeSuffix(segment)}";
+            html.AppendLine($"<h2>{Encode(heading)}</h2>");
+
+            for (var number = segment.StartIndex; number <= segment.EndIndex; number++)
             {
-                html.AppendLine($"<p>{Encode(step.UserDescription.Trim())}</p>");
+                AppendHtmlStep(html, session.Steps[number - 1], number, "h3");
             }
         }
 
@@ -162,8 +173,47 @@ public sealed class MarkdownExporter
         return html.ToString();
     }
 
+    private static string RangeSuffix(TaskSegment segment)
+    {
+        return segment.StartIndex == segment.EndIndex
+            ? $"（步骤 {segment.StartIndex}）"
+            : $"（步骤 {segment.StartIndex}–{segment.EndIndex}）";
+    }
+
+    private static void AppendHtmlStep(StringBuilder html, RecordedStep step, int number, string headingTag)
+    {
+        var title = string.IsNullOrWhiteSpace(step.DisplayTitle) ? $"第 {number} 步" : step.DisplayTitle;
+        html.AppendLine($"<{headingTag}>第 {number} 步：{Encode(title)}</{headingTag}>");
+
+        var screenshotPath = GetExportScreenshotPath(step);
+        if (!string.IsNullOrWhiteSpace(screenshotPath) && File.Exists(screenshotPath))
+        {
+            html.AppendLine($"<p><img src=\"images/step-{number:000}.png\" alt=\"第 {number} 步\"></p>");
+        }
+
+        if (!string.IsNullOrWhiteSpace(step.UserDescription))
+        {
+            html.AppendLine($"<p>{Encode(step.UserDescription.Trim())}</p>");
+        }
+    }
+
+    /// <summary>
+    /// 最小化转义：只处理会破坏 HTML 结构的 5 个字符。
+    /// 不用 <c>HtmlEncoder.Default</c>——它会把每个汉字都变成 <c>&#x...;</c> 实体，
+    /// 文件用记事本打开就是一堆码点（导出的文档是给人看/检索的，可读性优先）。
+    /// </summary>
     private static string Encode(string value)
     {
-        return HtmlEncoder.Default.Encode(value);
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        return value
+            .Replace("&", "&amp;")
+            .Replace("<", "&lt;")
+            .Replace(">", "&gt;")
+            .Replace("\"", "&quot;")
+            .Replace("'", "&#39;");
     }
 }
