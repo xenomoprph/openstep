@@ -87,7 +87,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             PositionControllerBottomCenter();
             await LoadSettingsAsync();
             StartHotkeyHook();
-            CleanupOrphanSessionDirectories();
         };
         _typingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
         _typingTimer.Tick += async (_, _) => await FinalizePendingTypingAsync();
@@ -1306,6 +1305,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         try
         {
+            // 空会话目录的清理只在这里做：打开存档＝用户在看"资源"的那一瞬间，
+            // 语义最贴切，且与录制主链路完全解耦（不在启动、不在录制、不在每步记录时跑）。
+            CleanupOrphanSessionDirectories();
+
             _sessionPickerWindow ??= new SessionPickerWindow(this);
             await _sessionPickerWindow.RefreshSessionsAsync();
             _sessionPickerWindow.Show();
