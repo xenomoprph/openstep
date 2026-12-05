@@ -16,7 +16,8 @@ public sealed class UiAutomationService
         "ListItem",
         "ComboBox",
         "CheckBox",
-        "RadioButton"
+        "RadioButton",
+        "Text"
     ];
 
     public UiElementInfo GetElementAt(int x, int y)
@@ -207,20 +208,37 @@ public sealed class UiAutomationService
         return true;
     }
 
+    /// <summary>
+    /// 选出「最精确」的目标元素。
+    ///
+    /// 历史坑：旧逻辑是"鼠标正下方那个元素只要有用就直接用"，
+    /// 于是点在卡片里时，整张卡片（ListItem，名字是全部文字）立刻胜出，
+    /// **候选里更精确的子元素（如 name=222 的 Text）根本没被看一眼**
+    /// ⇒ 记录永远是整卡内容。现改为：
+    /// 1. 先在候选里挑「面积最小 + 含点击点 + 有用」的那个（面积最小＝最贴合点击位置）；
+    /// 2. 只有当原始元素比它还小（更贴合）时才用原始元素。
+    /// </summary>
     private static ElementSnapshot ChooseElement(ElementSnapshot rawElement, IReadOnlyList<ElementSnapshot> candidates, int x, int y)
     {
-        if (IsUseful(rawElement) && Contains(rawElement.Bounds, x, y))
+        var precise = candidates
+            .Where(candidate => candidate.ContainsClick && IsUseful(candidate))
+            .OrderBy(candidate => Area(candidate.Bounds))
+            .ThenByDescending(candidate => candidate.Depth)   // 面积相同取更深的那层
+            .ThenBy(candidate => DistanceFromCenter(candidate.Bounds, x, y))
+            .FirstOrDefault();
+
+        if (precise is null)
         {
             return rawElement;
         }
 
-        var best = candidates
-            .Where(candidate => candidate.ContainsClick && IsUseful(candidate))
-            .OrderBy(candidate => Area(candidate.Bounds))
-            .ThenBy(candidate => DistanceFromCenter(candidate.Bounds, x, y))
-            .FirstOrDefault();
+        var rawIsUsable = IsUseful(rawElement) && Contains(rawElement.Bounds, x, y);
+        if (rawIsUsable && Area(rawElement.Bounds) <= Area(precise.Bounds))
+        {
+            return rawElement;
+        }
 
-        return best ?? rawElement;
+        return precise;
     }
 
     private static IReadOnlyList<ElementSnapshot> CollectCandidates(AutomationElement root, int x, int y)

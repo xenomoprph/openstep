@@ -77,8 +77,18 @@ public sealed class GlobalKeyboardHook : IDisposable
         var ctrl = IsDown(0x11) || IsDown(0xA2) || IsDown(0xA3);
         var alt = IsDown(0x12) || IsDown(0xA4) || IsDown(0xA5);
         var shift = IsDown(0x10) || IsDown(0xA0) || IsDown(0xA1);
+        var win = IsDown(0x5B) || IsDown(0x5C);
 
-        if (ctrl)
+        // 裸修饰键本身不记（否则每次按 Ctrl 都会多一条噪音）
+        if (IsBareModifier(vkCode))
+        {
+            return null;
+        }
+
+        var modifiers = BuildModifierText(ctrl, alt, shift, win);
+
+        // 白名单里的高频快捷键保持原有简洁写法
+        if (ctrl && !alt && !shift && !win)
         {
             var shortcut = vkCode switch
             {
@@ -107,17 +117,29 @@ public sealed class GlobalKeyboardHook : IDisposable
             0x26 => "Up Arrow",
             0x27 => "Right Arrow",
             0x28 => "Down Arrow",
+            0x24 => "Home",
+            0x23 => "End",
+            0x21 => "Page Up",
+            0x22 => "Page Down",
+            0x2D => "Insert",
+            0x73 => "F4",
+            >= 0x70 and <= 0x7B => $"F{vkCode - 0x6F}",
             _ => null
         };
+
+        // 关键修复：有修饰键时，功能键（Tab / 方向键 / F1-F12 / 字母数字…）一律记成组合键。
+        // 旧逻辑在这里直接返回「按下 Tab」，把 Alt 丢掉 —— Alt+Tab 因此永远识别不出。
+        if (modifiers is not null)
+        {
+            var keyName = special ?? PlainKeyName(vkCode);
+            return keyName is null
+                ? null
+                : new KeyboardInputEventArgs(KeyboardInputKind.Shortcut, null, $"{modifiers}+{keyName}");
+        }
 
         if (special is not null)
         {
             return new KeyboardInputEventArgs(KeyboardInputKind.SpecialKey, special, null);
-        }
-
-        if (alt || ctrl)
-        {
-            return null;
         }
 
         if (IsPrintableTypingKey(vkCode) || vkCode == 0x20)
@@ -125,6 +147,28 @@ public sealed class GlobalKeyboardHook : IDisposable
             return new KeyboardInputEventArgs(KeyboardInputKind.Text, shift ? "Shift+Text" : "Text", null);
         }
 
+        return null;
+    }
+
+    private static bool IsBareModifier(int vkCode) => vkCode is
+        0x10 or 0x11 or 0x12 or 0x5B or 0x5C or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5;
+
+    private static string? BuildModifierText(bool ctrl, bool alt, bool shift, bool win)
+    {
+        var parts = new List<string>(4);
+        if (ctrl) parts.Add("Ctrl");
+        if (alt) parts.Add("Alt");
+        if (shift) parts.Add("Shift");
+        if (win) parts.Add("Win");
+        return parts.Count == 0 ? null : string.Join("+", parts);
+    }
+
+    /// <summary>普通按键的可读名（字母/数字/常用符号），用于拼「Alt+Tab」这类组合。</summary>
+    private static string? PlainKeyName(int vkCode)
+    {
+        if (vkCode is >= 0x41 and <= 0x5A) return ((char)vkCode).ToString();
+        if (vkCode is >= 0x30 and <= 0x39) return ((char)vkCode).ToString();
+        if (vkCode == 0x20) return "Space";
         return null;
     }
 
