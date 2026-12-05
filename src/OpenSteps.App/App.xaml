@@ -1,8 +1,14 @@
 <Application x:Class="OpenSteps.App.App"
+             ShutdownMode="OnExplicitShutdown"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:OpenSteps.App"
              StartupUri="MainWindow.xaml">
+    <!--
+        ⚠️ 关机模式必须是"显式退出"：录制期间界面上**一个窗口都没有**（主界面/查看器全收起），
+        只剩 WinForms 托盘图标。若用默认的 OnLastWindowClose，收起最后一个窗口的瞬间
+        WPF 会自动 Shutdown ⇒ 进程退出 ⇒ 用户看到"开始录制后一两步就闪退"（实测复现，exit code 0）。
+    -->
     <Application.Resources>
 
         <!--  ─────────── Design tokens ─────────────────────────────────── -->

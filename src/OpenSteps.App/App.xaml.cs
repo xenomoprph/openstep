@@ -26,14 +26,6 @@ public partial class App : System.Windows.Application
 
     private const string SingleInstanceMutexName = "Global\\OpenSteps.StepRecorder.SingleInstance";
 
-    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-    private static extern IntPtr FindWindow(string? className, string windowName);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
 
     private static void LogSingleInstance(string message)
@@ -97,19 +89,19 @@ public partial class App : System.Windows.Application
         return null;
     }
 
-    /// <summary>把已经在运行的那个实例的窗口拉到前台，让用户明白"程序已经开着"。</summary>
+    /// <summary>
+    /// 请已经在运行的那个实例把它的窗口叫到前台。
+    ///
+    /// ⚠️ 不再用 `ShowWindow(SW_RESTORE)`：WPF 窗口被 Hide() 后，Win32 可见性与 WPF 的 IsVisible
+    /// 是两套状态，外部强行 ShowWindow 只会显示一个**没有内容的透明窗口**（实测：native_visible
+    /// 由 False 变 True 而 WPF 仍认为隐藏）。现在改为投递一条自定义消息，由已运行实例在 UI 线程
+    /// 自己 Show()/Activate()，两套状态才会一致。
+    /// </summary>
     private static void ActivateRunningInstance()
     {
         try
         {
-            var handle = FindWindow(null, "步骤记录器");
-            if (handle == IntPtr.Zero)
-            {
-                return;
-            }
-
-            ShowWindow(handle, 9);   // SW_RESTORE
-            SetForegroundWindow(handle);
+            ExternalActivation.RequestActivation();
         }
         catch (Exception)
         {

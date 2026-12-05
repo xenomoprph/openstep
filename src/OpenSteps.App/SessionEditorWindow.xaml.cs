@@ -93,6 +93,7 @@ public partial class SessionEditorWindow : Window
         _openedAt = DateTime.UtcNow;
         DataContext = controller;
         Closing += SessionEditorWindow_Closing;
+        ExternalActivation.Hook(this, OnExternalActivationRequested);
 
         // 虚拟化列表的内部 ScrollViewer 才是滚动真源； routed 事件挂 AddHandler 才能拿到
         StepsList.AddHandler(ScrollViewer.ScrollChangedEvent,
@@ -693,6 +694,18 @@ public partial class SessionEditorWindow : Window
     }
 
     /// <summary>查看器关闭（Esc / 右键 / 点遮罩 / 任何方式）：下一个轮询再抑制鼠标下的那张图。</summary>
+    /// <summary>别的实例点了"再运行一次"：把查看器叫到前台（主界面已关时这是用户唯一能操作的界面）。</summary>
+    private void OnExternalActivationRequested()
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        Show();
+        Activate();
+    }
+
     private void OnViewerClosed()
     {
         _suppressNextPoll = true;

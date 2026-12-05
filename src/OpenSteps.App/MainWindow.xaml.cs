@@ -63,6 +63,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>主窗口是否已被关闭。关闭后的 WPF 窗口**永远不能再 Show**（会抛异常）。</summary>
     private bool _mainWindowClosed;
 
+    /// <summary>外壳资源（钩子/热键/托盘）是否已拆，防止重复拆。</summary>
+    private bool _shellTornDown;
+
     /// <summary>关窗流程是否已放过一次（用于"先保存、再真正关闭"的重入）。</summary>
     private bool _allowClose;
 
@@ -115,6 +118,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         ResetSession();
         Closing += MainWindow_Closing;
         PreviewKeyDown += MainWindow_PreviewKeyDown;
+        ExternalActivation.Hook(this, OnExternalActivation);
         Loaded += (_, _) => DisableNativeToolTips();
         RefreshRecordingStatus();
     }
@@ -1384,11 +1388,28 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         RefreshStepViews();
     }
 
+    /// <summary>停止流程的分步留痕：哪一步没走完，一眼能看出来。</summary>
+    private static void LogStop(string message)
+    {
+        try
+        {
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_stop.log"),
+                $"{DateTimeOffset.Now:HH:mm:ss.fff} {message}\n");
+        }
+        catch (Exception)
+        {
+            // 日志失败不影响停止
+        }
+    }
+
     private async Task StopRecordingAsync()
     {
+        LogStop($"1 进入停止（步数={Steps.Count}）");
         _isRecording = false;
         _isPaused = false;
         await FinalizePendingTypingAsync();
+        LogStop("2 待定型输入已收尾");
         _recordingStatusTimer.Stop();
 
         // 停止后彻底收尾：任何残留的定时器/捕获都可能在停止后继续操作界面或吃掉鼠标。
@@ -1405,13 +1426,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         StopHooks();
         HideRecordingTray();
+        LogStop("3 钩子与托盘已收");
         await RemoveTrailingStopNoiseStepAsync();
+        LogStop("4 尾部噪音已清理");
 
         // 记录"录制完成时刻"：存档列表按它排序，之后编辑步骤不会打乱顺序。
         _session.CompletedAt = DateTimeOffset.Now;
 
         ShowSessionEditor();
+        LogStop("5 查看器已请求显示");
         await SaveSessionAsync(showMessage: false);
+        LogStop("6 已保存");
     }
 
     internal async Task ExportMarkdownFromEditorAsync()
@@ -2039,6 +2064,21 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         await StartRecordingAsync();
     }
 
+    /// <summary>从步骤查看界面发起"继续录制"：需要主界面在场（截图方式/单步截取在它上面）。</summary>
+    internal async Task StartRecordingFromEditorAsync()
+    {
+        _editorWindow?.Hide();
+        // 主界面可能已被用户关掉：此时 Show() 会抛「关闭窗口后无法设置可见性」，
+        // 录制本身不依赖主界面（钩子在 MainWindow 里，窗口关了对象仍在），所以跳过显示即可。
+        if (!_mainWindowClosed)
+        {
+            Show();
+            Activate();
+        }
+
+        await StartRecordingAsync();
+    }
+
     /// <summary>从步骤查看界面发起"全新录制"：先保存当前会话，再新建会话并开始录制。</summary>
     /// <summary>
     /// 触发录制的**唯一渠道**：无论从主界面按钮、存档按钮、查看器按钮，还是热键触发，
@@ -2098,6 +2138,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         // 显式新建后立刻标记：避免 EnsureSession 再 Reset 一次（会产生两个会话）
         _sessionHasBegun = true;
         await StartRecordingAsync();
+
+        // 兜底：开录失败（钩子装不上等）时上面已经把查看器收起了；若主界面又是关着的，
+        // 此刻程序**一个窗口都没有** ⇒ WPF 按 OnLastWindowClose 直接把进程结束，
+        // 用户看到的就是"按一下就没程序了"。这里把查看器重新打开，至少留住界面与错误提示。
+        if (!_isRecording && _editorWindow is null && _mainWindowClosed)
+        {
+            ShowSessionEditor();
+        }
     }
 
     /// <summary>
@@ -2108,13 +2156,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     internal Task StartNewRecordingFromEditorAsync() => StartRecordingUnifiedAsync();
 
-    internal async Task StartRecordingFromEditorAsync()
-    {
-        _editorWindow?.Hide();
-        Show();
-        Activate();
-        await StartRecordingAsync();
-    }
 
     /// <summary>等待改键时按 Esc 取消。</summary>
     private void MainWindow_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -2170,18 +2211,26 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             // 追踪日志失败不影响关闭流程。
         }
-        StopHooks();
-        if (_hotkeyHook is not null)
+        try
         {
-            _hotkeyHook.HotkeyPressed -= HotkeyHook_HotkeyPressed;
-            _hotkeyHook.Dispose();
-            _hotkeyHook = null;
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_shell.log"),
+                $"{DateTimeOffset.Now:HH:mm:ss.fff} 主界面关闭：查看器={( _editorWindow is null ? "无" : "有")} " +
+                $"存档={(_sessionPickerWindow is null ? "无" : "有")}\n");
         }
-        if (_trayIcon is not null)
+        catch (Exception)
         {
-            _trayIcon.Visible = false;
-            _trayIcon.Dispose();
-            _trayIcon = null;
+            // 诊断日志失败不影响关闭
+        }
+
+        // ⚠️ 主界面关闭 ≠ 程序退出：查看器/存档还在时，用户仍要能按热键开录、看托盘状态。
+        // 这里如果无条件拆钩子+托盘，就会出现"关了主界面之后 F9 失灵、托盘消失"（实测路径）。
+        if (!_isRecording && _editorWindow is null && _sessionPickerWindow is null)
+        {
+            TeardownShell();
+            // ShutdownMode 已改为 OnExplicitShutdown：没有别的窗口时必须自己叫停，
+            // 否则进程会一直挂着（以前靠 OnLastWindowClose 自动结束，现在要显式做）。
+            System.Windows.Application.Current?.Shutdown();
         }
 
         if (Steps.Count > 0)
@@ -2268,13 +2317,34 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void ShowSessionEditor()
     {
-        _editorWindow ??= new SessionEditorWindow(this);
-        SetEditorTitle(_session.Title);
-        UpdateSessionSummary();
-        _editorWindow.RefreshSteps();
-        _editorWindow.Show();
-        _editorWindow.Activate();
-        Hide();
+        // 收尾阶段的任何异常都不能让"停止录制后没有界面"变成静默失败：
+        // 这里整体兜住并留痕（历史上这一步抛过「关闭窗口后无法 Show/Hide」）。
+        try
+        {
+            _editorWindow ??= new SessionEditorWindow(this);
+            SetEditorTitle(_session.Title);
+            UpdateSessionSummary();
+            _editorWindow.RefreshSteps();
+            _editorWindow.Show();
+            _editorWindow.Activate();
+            if (!_mainWindowClosed)
+            {
+                Hide();
+            }
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                System.IO.File.AppendAllText(
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_view.log"),
+                    $"{DateTimeOffset.Now:O} 打开查看器失败：主界面已关={_mainWindowClosed} 编辑器={(_editorWindow is null ? "空" : "有")}\n{ex}\n\n");
+            }
+            catch (Exception)
+            {
+                // 日志失败无能为力
+            }
+        }
     }
 
     internal void EditorWindowClosed(SessionEditorWindow editorWindow)
@@ -2291,7 +2361,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         //     紧接着的 Show() 会抛「关闭窗口后无法 Show」，表现为"只出现存档、主界面没回来"
         if (!_isRecording && !_recordingTransition && !_switchingToPicker)
         {
-            Close();
+            TeardownShell();
+            if (!_mainWindowClosed)
+            {
+                Close();   // 会再次进 Closing：那边判断"没有别的窗口"后显式 Shutdown
+            }
+            else
+            {
+                // 主界面早已关闭：这里就是最后一个窗口，显式退出（OnExplicitShutdown 下不会自动结束）
+                System.Windows.Application.Current?.Shutdown();
+            }
         }
     }
 
@@ -2606,6 +2685,75 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (showMessage)
         {
             WinForms.MessageBox.Show($"已保存到录制存档：\n{path}", "步骤记录器", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
+        }
+    }
+
+    /// <summary>别的实例点了"再运行一次"：由本实例自己把还活着的那个窗口叫出来。</summary>
+    private void OnExternalActivation()
+    {
+        // 优先叫"用户此刻真正在操作的那个窗口"：查看器 > 存档 > 主界面。
+        // 直接 Show 主界面会把工具栏顶到前面，而他其实在看步骤——那属于打断。
+        Window? target = _editorWindow as Window ?? _sessionPickerWindow;
+        if (target is not null)
+        {
+            if (target.WindowState == WindowState.Minimized)
+            {
+                target.WindowState = WindowState.Normal;
+            }
+
+            target.Show();
+            target.Activate();
+            return;
+        }
+
+        if (_mainWindowClosed)
+        {
+            return;
+        }
+
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        Show();
+        Activate();
+    }
+
+    /// <summary>拆掉"外壳级"资源（全局钩子 / 热键 / 托盘）。幂等：重复调用不会重复拆。</summary>
+    private void TeardownShell()
+    {
+        if (_shellTornDown)
+        {
+            return;
+        }
+
+        _shellTornDown = true;
+        try
+        {
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_shell.log"),
+                $"{DateTimeOffset.Now:HH:mm:ss.fff} 拆壳：查看器={(_editorWindow is null ? "无" : "有")} " +
+                $"存档={(_sessionPickerWindow is null ? "无" : "有")} 录制中={_isRecording}\n{Environment.StackTrace}\n\n");
+        }
+        catch (Exception)
+        {
+            // 诊断日志失败不影响关闭
+        }
+
+        StopHooks();
+        if (_hotkeyHook is not null)
+        {
+            _hotkeyHook.HotkeyPressed -= HotkeyHook_HotkeyPressed;
+            _hotkeyHook.Dispose();
+            _hotkeyHook = null;
+        }
+
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+            _trayIcon = null;
         }
     }
 
