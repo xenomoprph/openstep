@@ -165,7 +165,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void StartRecording_Click(object sender, RoutedEventArgs e)
     {
-        await StartRecordingAsync();
+        await BeginFreshRecordingAsync();
     }
 
     private void MoveControl_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -308,7 +308,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             }
             else
             {
-                await StartRecordingAsync();
+                await BeginFreshRecordingAsync();
             }
         });
     }
@@ -1755,6 +1755,21 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         RefreshRecordingStatus();
     }
 
+    /// <summary>
+    /// 开始一次**全新录制**：先保存当前会话（防丢），再新建会话，然后开始录制。
+    ///
+    /// 为什么必须显式新建：`StartRecordingAsync` 内部的 `EnsureSession` 只要会话目录还在
+    /// 就直接复用——从「录制存档」打开过某个会话后，那个目录一直存在，
+    /// 于是"开始录制"会悄悄变成"接着上次那条继续录"。
+    /// 只有「继续录制」这个按钮才是复用语义。
+    /// </summary>
+    private async Task BeginFreshRecordingAsync()
+    {
+        await SaveSessionAsync(showMessage: false);
+        ResetSession();
+        await StartRecordingAsync();
+    }
+
     /// <summary>从步骤查看界面发起"全新录制"：先保存当前会话，再新建会话并开始录制。</summary>
     internal async Task StartNewRecordingFromEditorAsync()
     {
@@ -1824,14 +1839,26 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// 确保有一个"真的存在内容"的会话可用。
+    ///
+    /// 判据必须是**会话文件是否存在**，而不是目录是否存在：
+    /// 目录可能在启动/预览时就被创建，用它判断会把「空壳目录」当成「已录过的会话」，
+    /// 于是"开始录制"悄悄变成"接着上次那条继续录"（用户实测的真实现象）。
+    /// </summary>
     private void EnsureSession()
     {
         var sessionDirectory = string.IsNullOrWhiteSpace(_session.SessionDirectory)
             ? _session.OutputDirectory
             : _session.SessionDirectory;
-        if (!string.IsNullOrWhiteSpace(sessionDirectory) && Directory.Exists(sessionDirectory))
+
+        if (!string.IsNullOrWhiteSpace(sessionDirectory))
         {
-            return;
+            var sessionFile = Path.Combine(sessionDirectory, "session.json");
+            if (File.Exists(sessionFile))
+            {
+                return;
+            }
         }
 
         ResetSession();
@@ -1849,7 +1876,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             OutputDirectory = sessionDirectory
         };
 
-        Directory.CreateDirectory(GetSessionImagesDirectory());
+        // 刻意不在此处建目录：目录在真正需要（截图或保存）时自动创建。
+        // 历史缺陷：启动即建目录 + EnsureSession 用"目录存在"判断会话有效
+        // ⇒ 每次启动都留下一个空会话目录（实测 211 个目录中有 198 个是空的）。
         Steps.Clear();
         SetEditorTitle(_session.Title);
         UpdateSessionSummary();
@@ -2055,7 +2084,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _trayIcon = new WinForms.NotifyIcon
         {
             Icon = LoadTrayIcon(),
-            Text = "OpenSteps",
+            Text = "步骤记录器",
             ContextMenuStrip = menu,
             Visible = false
         };
@@ -2071,7 +2100,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         _trayIcon.Visible = true;
-        _trayIcon.Text = "OpenSteps — Recording";
+        _trayIcon.Text = "步骤记录器 · 录制中";
         if (_trayPauseItem is not null)
         {
             _trayPauseItem.Text = "暂停录制";

@@ -9,8 +9,24 @@ namespace OpenSteps.App;
 /// </summary>
 public partial class App : System.Windows.Application
 {
+    /// <summary>
+    /// 声明本进程的应用标识。不设置时，Windows 通知（托盘气泡转成的系统通知）
+    /// 会用一个自动生成的乱码标识当标题 —— 这就是截图里那串 ".□□□00030000…"。
+    /// </summary>
+    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        try
+        {
+            SetCurrentProcessExplicitAppUserModelID("OpenSteps.StepRecorder");
+        }
+        catch
+        {
+            // 设置失败不影响主流程（只是通知标题会退化）
+        }
+
         DispatcherUnhandledException += (_, args) =>
         {
             // 记录到日志用于排查，但不让界面线程的未处理异常直接结束进程：
