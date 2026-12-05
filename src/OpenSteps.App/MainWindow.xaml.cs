@@ -358,36 +358,42 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
         }
 
-        // 用 InvokeAsync 调度到界面线程，避免 async void  lambda 的异常逃逸，
-        // 也避免同步 Invoke 在界面线程忙时阻塞钩子回调。
-        // 冷却：刚完成一次启停后短时间内不再响应，
-        // 避免"停止那一下"被同一串按键事件重复响应成"又开一个录制"。
-        if ((DateTimeOffset.Now - _recordingStateChangedAt).TotalMilliseconds < HotkeyCooldownMs)
+        // ── 以下检查与置位**全部在同步阶段完成** ──
+        // 历史缺陷：互斥标志与冷却时间戳原先都在 Dispatcher.InvokeAsync 的异步 lambda 里设置，
+        // 而 F9 的两次按键事件几乎同时到达 ⇒ 两次调用都通过了检查（各自看到"还没置位"），
+        // 于是"停止录制"与"又开一个录制"同时发生（用户实测：结束那一瞬间又弹出开始通知）。
+        if (_recordingTransition)
         {
+            LogHotkeyRace("已在进行状态切换，忽略本次热键");
             return;
         }
 
+        var sinceLastChange = (DateTimeOffset.Now - _recordingStateChangedAt).TotalMilliseconds;
+        if (sinceLastChange < HotkeyCooldownMs)
+        {
+            LogHotkeyRace($"冷却中（距上次 {sinceLastChange:0} ms），忽略本次热键");
+            return;
+        }
+
+        LogHotkeyRace($"触发（录制中={_isRecording}，查看器可见={_editorWindow?.IsVisible == true}）");
+
+        // 立刻占位：后续到的事件在这里就被挡住，不会再走到异步分支
+        _recordingTransition = true;
+        _recordingStateChangedAt = DateTimeOffset.Now;
+        var wasRecording = _isRecording;
+
         _ = Dispatcher.InvokeAsync(async () =>
         {
-            if (_recordingTransition)
-            {
-                return;
-            }
-
-            // 步骤查看器可见时，热键**不再开始新录制**。
-            // 历史缺陷：这里曾是"查看器可见 ⇒ 全新录制"，于是
-            // "按 F9 停止 → 查看器弹出 → 再按 F9" 就变成"停止又立刻重启"的死循环
-            //（用户实测：只能靠托盘菜单的"停止录制"才退出）。
-            // 现在语义收敛为：热键只负责"开/关录制"，查看器里想开新录制请用界面上的「全新录制」按钮。
-            if (_editorWindow?.IsVisible == true && !_isRecording)
-            {
-                return;
-            }
-
-            _recordingTransition = true;
             try
             {
-                if (_isRecording)
+                // 步骤查看器可见时热键不启动录制：
+                // 开新录制请用界面上的「全新录制」按钮（热键只负责开/关当前录制）。
+                if (_editorWindow?.IsVisible == true && !wasRecording)
+                {
+                    return;
+                }
+
+                if (wasRecording)
                 {
                     await StopRecordingAsync();
                 }
@@ -396,12 +402,30 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                     await BeginFreshRecordingAsync();
                 }
             }
+            catch (Exception ex)
+            {
+                LogHotkeyRace($"热键处理异常：{ex.Message}");
+            }
             finally
             {
                 _recordingTransition = false;
-                _recordingStateChangedAt = DateTimeOffset.Now;
             }
         });
+    }
+
+    /// <summary>记录热键事件序列，用于排查"一次按键触发两次动作"这类时序问题。</summary>
+    private static void LogHotkeyRace(string message)
+    {
+        try
+        {
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_hotkey.log"),
+                $"{DateTimeOffset.Now:HH:mm:ss.fff} {message}\n");
+        }
+        catch (Exception)
+        {
+            // 日志失败不影响主流程
+        }
     }
 
     /// <summary>点快捷键按钮后进入等待按键状态，下一次按键即为新快捷键。</summary>
@@ -1968,6 +1992,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         ResetSession();
+        // 显式新建后立刻标记"会话已开始"：否则 StartRecordingAsync 里的 EnsureSession
+        // 看到 _sessionHasBegun=false 会**再 Reset 一次**，
+        // 导致一次开录生成两个会话（实测 createdAt 相差 13 毫秒的两条记录）。
+        _sessionHasBegun = true;
         await StartRecordingAsync();
     }
 
@@ -1992,6 +2020,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             }
 
             ResetSession();
+            _sessionHasBegun = true;   // 同上
             await StartRecordingAsync();
         }
         finally
@@ -2018,6 +2047,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
             _editorWindow?.Hide();
             ResetSession();
+            _sessionHasBegun = true;   // 同上：避免 EnsureSession 二次 Reset
+
             if (!_mainWindowClosed)
             {
                 Show();
@@ -2500,6 +2531,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async Task SaveSessionAsync(bool showMessage, bool refreshStepViews = true)
     {
+        // 空会话不落盘：0 步的会话在存档里没有意义，还会显示成「0 个步骤」造成困惑。
+        // 实测每次"开始→立刻停止"或"打开界面"都可能留下一条空记录。
+        // 手动保存（showMessage=true）不拦，避免用户点保存却毫无反馈。
+        if (Steps.Count == 0 && !showMessage)
+        {
+            return;
+        }
+
+
         await _saveLock.WaitAsync();
         string path;
         try
