@@ -1411,7 +1411,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
             _sessionPickerWindow ??= new SessionPickerWindow(this);
             await _sessionPickerWindow.RefreshSessionsAsync();
-            _sessionPickerWindow.Show();
+
+            // 已可见时只激活，不重复 Show：
+            // 对已显示的窗口再调 Show() 会触发 IsVisibleChanged/重新布局，
+            // 若此时还有别的窗口在抢前台，容易出现"界面刚出来就被重排一遍"的错乱。
+            if (!_sessionPickerWindow.IsVisible)
+            {
+                _sessionPickerWindow.Show();
+            }
+
             _sessionPickerWindow.Activate();
         }
         catch (Exception ex)
