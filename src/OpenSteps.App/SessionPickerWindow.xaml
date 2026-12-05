@@ -170,7 +170,7 @@
                                             Content="&#xE74D;"
                                             ToolTip="删除这条录制（加过星标的会先确认）"
                                             Click="Delete_Click"
-                                            Effect="{StaticResource CardShadow}"
+                                            Effect="{StaticResource ShellShadow}"
                                             HorizontalAlignment="Right"
                                             VerticalAlignment="Top"
                                             Margin="8">
@@ -217,22 +217,24 @@
 
                                         <!--
                                             星标（收藏 / 锁定）：卡片右下角。
-                                            三态由 DataTrigger 决定，不写任何代码分支：
+                                            显示与否由 DataTrigger 决定，不写任何代码分支：
                                               ① 未加星 + 指针不在卡片上 ⇒ 不显示（避免每张卡都挂一颗灰星，视觉噪音）
-                                              ② 未加星 + 指针在卡片上   ⇒ 灰色（可点，提示"这里能收藏"）
+                                              ② 未加星 + 指针在卡片上   ⇒ 30% 灰（可点，提示"这里能收藏"）
                                               ③ 已加星                  ⇒ 素材原色 #FF691A，常驻显示
                                             星标只影响"删除时要不要二次确认"，不参与排序。
+                                            模板是自写的，**不走 IconButton**：那套模板在悬停时会把前景色压成近黑（#0E1626），
+                                            星标会突然发黑；这里改为"悬停在星标本身上 ⇒ 灰色打满到 100%"，颜色恒定不跳。
                                         -->
                                         <Button Grid.Column="1"
                                                 Click="ToggleStar_Click"
-                                                Width="26" Height="26" MinHeight="26"
+                                                Width="26" Height="26"
                                                 VerticalAlignment="Bottom"
                                                 Margin="8,0,0,0"
+                                                Cursor="Hand"
                                                 ToolTip="加星标：加过星标的存档删除前需要确认">
                                             <Button.Style>
-                                                <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                                                <Style TargetType="Button">
                                                     <Setter Property="Visibility" Value="Hidden" />
-                                                    <Setter Property="Foreground" Value="{StaticResource StarIdleBrush}" />
                                                     <Style.Triggers>
                                                         <MultiDataTrigger>
                                                             <MultiDataTrigger.Conditions>
@@ -244,15 +246,33 @@
                                                         </MultiDataTrigger>
                                                         <DataTrigger Binding="{Binding IsStarred}" Value="True">
                                                             <Setter Property="Visibility" Value="Visible" />
-                                                            <Setter Property="Foreground" Value="{StaticResource StarActiveBrush}" />
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </Button.Style>
-                                            <Path Data="{StaticResource StarGeometry}"
-                                                  Stretch="Uniform"
-                                                  Width="15" Height="15"
-                                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border Background="Transparent" CornerRadius="6">
+                                                        <Path x:Name="StarShape"
+                                                              Data="{StaticResource StarGeometry}"
+                                                              Fill="{StaticResource StarIdleBrush}"
+                                                              Opacity="0.3"
+                                                              Stretch="Uniform"
+                                                              Width="15" Height="15"
+                                                              HorizontalAlignment="Center"
+                                                              VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="StarShape" Property="Opacity" Value="1" />
+                                                        </Trigger>
+                                                        <DataTrigger Binding="{Binding IsStarred}" Value="True">
+                                                            <Setter TargetName="StarShape" Property="Fill" Value="{StaticResource StarActiveBrush}" />
+                                                            <Setter TargetName="StarShape" Property="Opacity" Value="1" />
+                                                        </DataTrigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
                                         </Button>
                                     </Grid>
                                 </Grid>

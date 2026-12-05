@@ -134,10 +134,8 @@
                 BorderThickness="1"
                 CornerRadius="14"
                 Padding="22,9.8"
-                VerticalAlignment="Center">
-            <Border.Effect>
-                <DropShadowEffect Color="#4B5B7A" BlurRadius="21" ShadowDepth="0" Opacity="0.4" />
-            </Border.Effect>
+                VerticalAlignment="Center"
+                Effect="{StaticResource ShellShadow}">
 
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
 

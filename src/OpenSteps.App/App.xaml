@@ -53,6 +53,14 @@
                           Color="#1F2937" BlurRadius="14" ShadowDepth="2" Opacity="0.05" />
 
         <!--
+            主界面胶囊底板投影：主工具栏与卡片上的浮动按钮共用同一份。
+            参数与 `MainWindow.xaml` 底板完全一致（蓝灰 #4B5B7A / 模糊 21 / 无下移 / 40%），
+            视觉上是"贴着形状均匀发散"，不是往下掉的投影。
+        -->
+        <DropShadowEffect x:Key="ShellShadow" x:Shared="False"
+                          Color="#4B5B7A" BlurRadius="21" ShadowDepth="0" Opacity="0.4" />
+
+        <!--
             星标图形：直接取用户提供的素材（SVG 的 d 属性，viewBox 0 0 1024 1024）。
             用几何而不是字体图标——素材是实心五角星，字体里最接近的 E735 形状不同（比例与尖角有别）。
             该串已用 WPF 的 Geometry.Parse 实测可解析（相对命令 + 连写负号均被接受），未做任何改写。
