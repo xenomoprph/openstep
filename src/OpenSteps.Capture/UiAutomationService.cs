@@ -33,7 +33,7 @@ public sealed class UiAutomationService
             var rawElement = Snapshot(element);
             var parentChain = BuildParentChain(element);
             var candidates = CollectCandidates(element, x, y);
-            var chosen = ChooseElement(rawElement, candidates, x, y);
+            var chosen = ChooseElement(rawElement, candidates, x, y, CollectAncestorElements(element));
             chosen = TryRefineNameByTextPoint(chosen, element, CollectAncestorElements(element), x, y);
             var quality = IsUseful(chosen)
                 ? UiAutomationQuality.UsefulElementFound
@@ -218,7 +218,12 @@ public sealed class UiAutomationService
     /// 1. 先在候选里挑「面积最小 + 含点击点 + 有用」的那个（面积最小＝最贴合点击位置）；
     /// 2. 只有当原始元素比它还小（更贴合）时才用原始元素。
     /// </summary>
-    private static ElementSnapshot ChooseElement(ElementSnapshot rawElement, IReadOnlyList<ElementSnapshot> candidates, int x, int y)
+    private static ElementSnapshot ChooseElement(
+        ElementSnapshot rawElement,
+        IReadOnlyList<ElementSnapshot> candidates,
+        int x,
+        int y,
+        IReadOnlyList<AutomationElement> ancestors)
     {
         var precise = candidates
             .Where(candidate => candidate.ContainsClick && IsUseful(candidate))
@@ -233,12 +238,97 @@ public sealed class UiAutomationService
         }
 
         var rawIsUsable = IsUseful(rawElement) && Contains(rawElement.Bounds, x, y);
-        if (rawIsUsable && Area(rawElement.Bounds) <= Area(precise.Bounds))
+        var chosen = rawIsUsable && Area(rawElement.Bounds) <= Area(precise.Bounds) ? rawElement : precise;
+
+        return FallbackForTooShortName(chosen, candidates, ancestors);
+    }
+
+    /// <summary>
+    /// 元素名过短（1 个字）时换用更可读的名字。
+    ///
+    /// 实测：滚轮停在某行上时，命中的 Text 元素宽 496 像素、
+    /// 但应用给它的名字只有一个字（如「下」）⇒ 记录成「在“下”上」毫无信息量。
+    /// 规则：名字长度 ≤ 1 且候选里存在名字明显更完整（≥4 字）且**范围包含该元素**的容器时，
+    /// 改用那个容器的名字。
+    /// </summary>
+    private static ElementSnapshot FallbackForTooShortName(
+        ElementSnapshot chosen,
+        IReadOnlyList<ElementSnapshot> candidates,
+        IReadOnlyList<AutomationElement> ancestors)
+    {
+        if (chosen.Name is null || chosen.Name.Trim().Length > 1)
         {
-            return rawElement;
+            return chosen;
         }
 
-        return precise;
+        // 只对「文本」元素做回落：按钮类即使名字只有 1 个字符（如「×」）也是它自己的语义，
+        // 换成父容器名反而失真。
+        if (!IsControlType(chosen.ControlType, "Text"))
+        {
+            return chosen;
+        }
+
+        if (chosen.Bounds is not { } chosenBounds)
+        {
+            return chosen;
+        }
+
+        var fromCandidates = PickBetterName(candidates, chosen, chosenBounds);
+
+        // 候选扫描可能为空（实测出现过 "none found within RawView search limits"），
+        // 此时改用父链上的元素名兜底。
+        if (fromCandidates is null && ancestors.Count > 0)
+        {
+            var parentSnapshots = ancestors
+                .Select(ancestor =>
+                {
+                    try
+                    {
+                        var current = ancestor.Current;
+                        return new ElementSnapshot(
+                            EmptyToNull(current.Name),
+                            null,
+                            null,
+                            null,
+                            ToBounds(current.BoundingRectangle),
+                            false,
+                            0,
+                            null,
+                            false,
+                            false,
+                            false,
+                            false);
+                    }
+                    catch (Exception)
+                    {
+                        return null;
+                    }
+                })
+                .Where(snapshot => snapshot is not null)
+                .Select(snapshot => snapshot!)
+                .ToList();
+
+            fromCandidates = PickBetterName(parentSnapshots, chosen, chosenBounds);
+        }
+
+        return fromCandidates is null ? chosen : chosen with { Name = fromCandidates.Name };
+    }
+
+    /// <summary>在给定集合里找一个「名字更完整、且范围包住当前元素」的容器。</summary>
+    private static ElementSnapshot? PickBetterName(
+        IReadOnlyList<ElementSnapshot> pool,
+        ElementSnapshot chosen,
+        ScreenBounds chosenBounds)
+    {
+        return pool
+            .Where(c => !ReferenceEquals(c, chosen)
+                        && c.Name is { Length: >= 4 }
+                        && c.Bounds is { } candidateBounds
+                        && candidateBounds.X <= chosenBounds.X
+                        && candidateBounds.Y <= chosenBounds.Y
+                        && candidateBounds.X + candidateBounds.Width >= chosenBounds.X + chosenBounds.Width)
+            .OrderBy(c => Area(c.Bounds))
+            .FirstOrDefault();
     }
 
     private static IReadOnlyList<ElementSnapshot> CollectCandidates(AutomationElement root, int x, int y)
@@ -439,13 +529,22 @@ public sealed class UiAutomationService
             : new ScreenBounds((int)rect.X, (int)rect.Y, (int)rect.Width, (int)rect.Height);
     }
 
+    /// <summary>
+    /// 点击落点是否在元素范围内。
+    ///
+    /// 带 **4 像素容差**：实测点「行尾」时落点常比相邻子元素边界多出 1–2 像素
+    /// （例如点 x=879 而 Text 元素只覆盖到 878），无容差就只能退到覆盖整块的父容器，
+    /// 记录变成「整块内容」而不是「那一小段文字」。
+    /// </summary>
+    private const int HitTolerancePx = 4;
+
     private static bool Contains(ScreenBounds? bounds, int x, int y)
     {
         return bounds is { } value
-            && x >= value.X
-            && y >= value.Y
-            && x <= value.X + value.Width
-            && y <= value.Y + value.Height;
+            && x >= value.X - HitTolerancePx
+            && y >= value.Y - HitTolerancePx
+            && x <= value.X + value.Width + HitTolerancePx
+            && y <= value.Y + value.Height + HitTolerancePx;
     }
 
     private static long Area(ScreenBounds? bounds)
