@@ -965,7 +965,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
             try
             {
-                var element = _uiAutomationService.GetElementAt(x, y);
+                // 滚轮不做词级精修：它只需要「在哪个区域滚动」，精修会把整句标题切成单字。
+                var element = _uiAutomationService.GetElementAt(x, y, preferPreciseText: actionType != StepActionType.Scroll);
                 step.UiAutomationSucceeded = element.Quality != UiAutomationQuality.UiAutomationFailed;
                 step.UiAutomationQuality = element.Quality;
                 step.UsefulElementFound = element.UsefulElementFound;

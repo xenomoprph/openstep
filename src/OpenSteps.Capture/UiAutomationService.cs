@@ -20,7 +20,12 @@ public sealed class UiAutomationService
         "Text"
     ];
 
-    public UiElementInfo GetElementAt(int x, int y)
+    /// <param name="preferPreciseText">
+    /// 是否尝试把过长的元素名精修到「点到的那一小段」。
+    /// 点击类动作用 true（能精确到词是加分）；**滚轮用 false**——滚轮只关心"在哪个区域滚动"，
+    /// 精修反而会把整句标题切成单字（实测踩过）。
+    /// </param>
+    public UiElementInfo GetElementAt(int x, int y, bool preferPreciseText = true)
     {
         try
         {
@@ -34,7 +39,10 @@ public sealed class UiAutomationService
             var parentChain = BuildParentChain(element);
             var candidates = CollectCandidates(element, x, y);
             var chosen = ChooseElement(rawElement, candidates, x, y, CollectAncestorElements(element));
-            chosen = TryRefineNameByTextPoint(chosen, element, CollectAncestorElements(element), x, y);
+            if (preferPreciseText)
+            {
+                chosen = TryRefineNameByTextPoint(chosen, element, CollectAncestorElements(element), x, y);
+            }
             var quality = IsUseful(chosen)
                 ? UiAutomationQuality.UsefulElementFound
                 : UiAutomationQuality.GenericContainerOnly;
@@ -187,7 +195,14 @@ public sealed class UiAutomationService
         }
     }
 
-    /// <summary>结果是否可用：非空、比原名短、且不是一大段多行文本（否则等于没变精确）。</summary>
+    /// <summary>
+    /// 词级精修的结果是否可用。
+    ///
+    /// 门槛（实测教训）：中文没有空格，UIA 的词边界常常退化成**单字**。
+    /// 曾把「退格规则在编辑态下的渲染天然就有问题」（21 字）截成「下」（1 字），
+    /// 记录出「在"下"上」这种毫无意义的标题。因此要求：
+    /// 非空、比原名短、非多行、**且不能比原名短到丢信息**（3 个字以上，或至少占原名三分之一）。
+    /// </summary>
     private static bool IsUsableText(string? text, string originalName)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -205,7 +220,9 @@ public sealed class UiAutomationService
             return false;
         }
 
-        return true;
+        // 关键门槛：切得太碎就不要（1–2 个字对长句等于没信息）
+        var longEnough = text.Length >= 3 || text.Length * 3 >= originalName.Length;
+        return longEnough;
     }
 
     /// <summary>
