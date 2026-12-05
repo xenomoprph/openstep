@@ -33,7 +33,7 @@ public sealed class UiAutomationService
             var parentChain = BuildParentChain(element);
             var candidates = CollectCandidates(element, x, y);
             var chosen = ChooseElement(rawElement, candidates, x, y);
-            chosen = TryRefineNameByTextPoint(chosen, element, x, y);
+            chosen = TryRefineNameByTextPoint(chosen, element, CollectAncestorElements(element), x, y);
             var quality = IsUseful(chosen)
                 ? UiAutomationQuality.UsefulElementFound
                 : UiAutomationQuality.GenericContainerOnly;
@@ -99,10 +99,23 @@ public sealed class UiAutomationService
     }
 
     /// <summary>
-    /// 名称过长时，用「按坐标取文本范围」的接口尝试取到更精确的一段（例如卡片里被点中的那一行）。
-    /// 只对支持文本模式的控件有效；取不到、抛异常、或结果不比原名短，都静默沿用原名——绝不影响主流程。
+    /// 名称过长时，尝试用「按坐标取文本范围」的接口，取到点击位置真正对应的文字。
+    ///
+    /// 三级策略（逐级降低要求，任一成功即返回）：
+    /// 1. **词级**（TextUnit.Word）—— 点「222」就得到「222」，最精确；
+    /// 2. **行级**（TextUnit.Line）—— 词边界不可用时退一步取整行；
+    /// 3. 都失败 ⇒ 沿用原来的整段名字。
+    ///
+    /// 关键：**沿父链逐层尝试**，不只试鼠标正下方那一个元素——
+    /// 卡片内部/浏览器段落往往要上升到某一层祖先才实现文本接口。
+    /// 任何异常一律静默回退，绝不影响主流程。
     /// </summary>
-    private static ElementSnapshot TryRefineNameByTextPoint(ElementSnapshot chosen, AutomationElement element, int x, int y)
+    private static ElementSnapshot TryRefineNameByTextPoint(
+        ElementSnapshot chosen,
+        AutomationElement element,
+        IReadOnlyList<AutomationElement> ancestors,
+        int x,
+        int y)
     {
         const int longNameThreshold = 16;
         if (string.IsNullOrWhiteSpace(chosen.Name) || chosen.Name.Length <= longNameThreshold)
@@ -110,27 +123,88 @@ public sealed class UiAutomationService
             return chosen;
         }
 
+        var candidates = new List<AutomationElement>(ancestors.Count + 1) { element };
+        candidates.AddRange(ancestors);
+
+        foreach (var candidate in candidates)
+        {
+            var refined = TryReadTextAtPoint(candidate, x, y, chosen.Name);
+            if (refined is not null)
+            {
+                return chosen with { Name = refined };
+            }
+        }
+
+        return chosen;
+    }
+
+    private static string? TryReadTextAtPoint(AutomationElement element, int x, int y, string originalName)
+    {
         try
         {
             if (!element.TryGetCurrentPattern(TextPattern.Pattern, out var patternObject)
                 || patternObject is not TextPattern textPattern)
             {
-                return chosen;
+                return null;
             }
 
-            var range = textPattern.RangeFromPoint(new System.Windows.Point(x, y));
-            var localText = range?.GetText(-1)?.Trim();
-            if (!string.IsNullOrWhiteSpace(localText) && localText.Length < chosen.Name.Length)
+            var point = new System.Windows.Point(x, y);
+
+            var wordText = ReadUnitText(textPattern, point, System.Windows.Automation.Text.TextUnit.Word);
+            if (IsUsableText(wordText, originalName))
             {
-                return chosen with { Name = localText };
+                return wordText;
             }
+
+            var lineText = ReadUnitText(textPattern, point, System.Windows.Automation.Text.TextUnit.Line);
+            return IsUsableText(lineText, originalName) ? lineText : null;
         }
         catch (Exception)
         {
-            // 该控件不支持或坐标处无文本：保持原名
+            return null;
+        }
+    }
+
+    private static string? ReadUnitText(TextPattern textPattern, System.Windows.Point point, System.Windows.Automation.Text.TextUnit unit)
+    {
+        try
+        {
+            var range = textPattern.RangeFromPoint(point);
+            if (range is null)
+            {
+                return null;
+            }
+
+            // 不要直接改原 range：部分实现是共享对象，克隆后再扩到目标粒度。
+            var unitRange = range.Clone();
+            unitRange.ExpandToEnclosingUnit(unit);
+            return unitRange.GetText(-1)?.Trim();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>结果是否可用：非空、比原名短、且不是一大段多行文本（否则等于没变精确）。</summary>
+    private static bool IsUsableText(string? text, string originalName)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
         }
 
-        return chosen;
+        if (text.Length >= originalName.Length)
+        {
+            return false;
+        }
+
+        if (text.Length > 120 || text.Contains('\n') || text.Contains('\r'))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private static ElementSnapshot ChooseElement(ElementSnapshot rawElement, IReadOnlyList<ElementSnapshot> candidates, int x, int y)
@@ -153,8 +227,10 @@ public sealed class UiAutomationService
     {
         var candidates = new List<ElementSnapshot>();
         var walker = TreeWalker.RawViewWalker;
-        const int maxDepth = 4;
-        const int maxElements = 80;
+        // 浏览器/编辑器里的段落文字常在第 6-8 层；4 层只能看到整块容器。
+        // 上限放宽到 10 层 / 250 个元素，仍保留上限以防整页巨树拖慢点击。
+        const int maxDepth = 10;
+        const int maxElements = 250;
 
         void Visit(AutomationElement element, int depth)
         {
@@ -196,6 +272,37 @@ public sealed class UiAutomationService
 
         Visit(root, 1);
         return candidates;
+    }
+
+    /// <summary>收集真实父元素（最多 8 层）——文本范围接口只能在元素上调用，快照不行。</summary>
+    private static IReadOnlyList<AutomationElement> CollectAncestorElements(AutomationElement element)
+    {
+        var result = new List<AutomationElement>();
+        var walker = TreeWalker.RawViewWalker;
+        var current = element;
+
+        for (var i = 0; i < 8; i++)
+        {
+            AutomationElement? parent;
+            try
+            {
+                parent = walker.GetParent(current);
+            }
+            catch (Exception)
+            {
+                break;
+            }
+
+            if (parent is null)
+            {
+                break;
+            }
+
+            result.Add(parent);
+            current = parent;
+        }
+
+        return result;
     }
 
     private static IReadOnlyList<ElementSnapshot> BuildParentChain(AutomationElement element)
