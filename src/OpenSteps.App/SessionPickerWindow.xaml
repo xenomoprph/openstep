@@ -30,19 +30,16 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!--  与步骤查看器里的「全新录制」保持同一形态：小图标按钮，不做主按钮突出  -->
                     <Button Click="StartNewRecording_Click"
-                            ToolTip="立即开始一次全新录制"
-                            Padding="16,0" Height="34"
-                            Margin="0,0,12,0"
-                            Style="{StaticResource PrimaryActionButton}">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE710;"
-                                       FontFamily="Segoe MDL2 Assets"
-                                       FontSize="13"
-                                       VerticalAlignment="Center"
-                                       Margin="0,0,8,0" />
-                            <TextBlock Text="全新录制" VerticalAlignment="Center" />
-                        </StackPanel>
+                            ToolTip="全新录制（与主界面同一快捷键）"
+                            Style="{StaticResource IconButton}"
+                            Width="34" Height="34"
+                            Margin="0,0,10,0">
+                        <TextBlock Text="&#xE710;"
+                                   FontFamily="Segoe MDL2 Assets"
+                                   FontSize="14"
+                                   VerticalAlignment="Center" />
                     </Button>
 
                     <!--  明确标注"这是当前排序值"，否则按钮文字会被误读成"点一下会变成按录制时间"  -->
