@@ -188,24 +188,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     private async void StartRecording_Click(object sender, RoutedEventArgs e)
-    {
-        // 防连点：两次快速点击会并发进入启动流程，产生两个录制状态
-        if (_recordingTransition || _isRecording)
-        {
-            return;
-        }
-
-        _recordingTransition = true;
-        try
-        {
-            await BeginFreshRecordingAsync();
-        }
-        finally
-        {
-            _recordingTransition = false;
-            _recordingStateChangedAt = DateTimeOffset.Now;
-        }
-    }
+        => await StartRecordingUnifiedAsync();
 
     private void MoveControl_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
@@ -386,22 +369,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             try
             {
-                // 步骤查看器可见时，同一热键 = 全新录制（这是原有功能，不该因为修 bug 而砍掉）。
-                // 曾经这里出现"按 F9 停止后瞬间又冒出一个录制"，真因是一次开录创建了两个会话
-                // （ResetSession 被调用两次，已在 v0.4.6 修复），与本分支无关。
-                if (_editorWindow?.IsVisible == true && !wasRecording)
-                {
-                    await StartNewRecordingFromEditorAsync();
-                    return;
-                }
-
+                // 热键与按钮走**同一条渠道**：不再按"当前哪个窗口可见"分叉。
+                // 无论查看器/存档/主界面开着哪个，触发一次录制就收起全部窗口、只留托盘。
                 if (wasRecording)
                 {
                     await StopRecordingAsync();
                 }
                 else
                 {
-                    await BeginFreshRecordingAsync();
+                    await StartRecordingCoreAsync();   // 互斥已在同步阶段置位
                 }
             }
             catch (Exception ex)
@@ -1976,10 +1952,26 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     internal async Task BackToSavedSessionsFromEditorAsync()
     {
         await SaveSessionAsync(showMessage: false);
-        _editorWindow?.Hide();
 
-        // 不再拉起主界面：多窗口并存曾导致界面错乱与钩子异常。
-        // 存档界面自带「全新录制」入口，用户想继续录制可以从那里直接开始。
+        // 关闭查看器（不是隐藏）：用户要求"返回存档后查看器本身也应关闭"，
+        // 避免它在后面残留、与新会话的状态混在一起。
+        try
+        {
+            _editorWindow?.Close();
+        }
+        catch (Exception)
+        {
+            // 关闭失败不阻塞返回
+        }
+
+        // 恢复主界面：存档界面替代不了主界面里的「截图方式选择」与「单步截取」。
+        // 注意顺序（K32）：先显示主界面、再显示存档并只 Activate 一次，
+        // 不要再出现"激活 A 再激活 B"的连续前台切换。
+        if (!_mainWindowClosed)
+        {
+            Show();
+        }
+
         await ShowSessionPickerAsync();
     }
 
@@ -2019,68 +2011,72 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     /// <summary>从步骤查看界面发起"全新录制"：先保存当前会话，再新建会话并开始录制。</summary>
     /// <summary>
+    /// 触发录制的**唯一渠道**：无论从主界面按钮、存档按钮、查看器按钮，还是热键触发，
+    /// 都先收起所有本程序窗口（查看器/存档真正关闭，主界面隐藏），
+    /// 录制期间只留托盘，停止后自动弹出步骤查看器。
+    ///
+    /// 为什么必须统一：多个窗口并存时，各自的按钮会分别进入启动流程，
+    /// 状态标志互相踩踏（历史上正是多窗口分支导致界面错乱与"一次开录两个会话"）。
+    /// </summary>
+    internal async Task StartRecordingUnifiedAsync()
+    {
+        if (_recordingTransition || _isRecording)
+        {
+            return;
+        }
+
+        _recordingTransition = true;
+        _recordingStateChangedAt = DateTimeOffset.Now;
+        try
+        {
+            await StartRecordingCoreAsync();
+        }
+        finally
+        {
+            _recordingTransition = false;
+        }
+    }
+
+    /// <summary>启动内核（调用方负责互斥）：保存当前 → 收起所有窗口 → 新建会话 → 开录。</summary>
+    private async Task StartRecordingCoreAsync()
+    {
+        if (Steps.Count > 0)
+        {
+            await SaveSessionAsync(showMessage: false);
+        }
+
+        // 收起所有本程序窗口：录制期间只保留托盘图标
+        try
+        {
+            _editorWindow?.Close();
+        }
+        catch (Exception)
+        {
+            // 关闭失败不阻塞录制
+        }
+
+        try
+        {
+            _sessionPickerWindow?.Close();
+        }
+        catch (Exception)
+        {
+            // 同上
+        }
+
+        ResetSession();
+        // 显式新建后立刻标记：避免 EnsureSession 再 Reset 一次（会产生两个会话）
+        _sessionHasBegun = true;
+        await StartRecordingAsync();
+    }
+
+    /// <summary>
     /// 从「录制存档」界面直接开始一次全新录制（唯一窗口原则：不拉起主界面，
     /// 录制本身靠托盘提示，结束后自动弹出步骤查看器）。
     /// </summary>
-    internal async Task StartNewRecordingFromPickerAsync()
-    {
-        if (_recordingTransition || _isRecording)
-        {
-            return;
-        }
+    internal Task StartNewRecordingFromPickerAsync() => StartRecordingUnifiedAsync();
 
-        _recordingTransition = true;
-        try
-        {
-            if (Steps.Count > 0)
-            {
-                await SaveSessionAsync(showMessage: false);
-            }
-
-            ResetSession();
-            _sessionHasBegun = true;   // 同上
-            await StartRecordingAsync();
-        }
-        finally
-        {
-            _recordingTransition = false;
-            _recordingStateChangedAt = DateTimeOffset.Now;
-        }
-    }
-
-    internal async Task StartNewRecordingFromEditorAsync()
-    {
-        if (_recordingTransition || _isRecording)
-        {
-            return;
-        }
-
-        _recordingTransition = true;
-        try
-        {
-            if (Steps.Count > 0)
-            {
-                await SaveSessionAsync(showMessage: false);
-            }
-
-            _editorWindow?.Hide();
-            ResetSession();
-            _sessionHasBegun = true;   // 同上：避免 EnsureSession 二次 Reset
-
-            if (!_mainWindowClosed)
-            {
-                Show();
-                Activate();
-            }
-
-            await StartRecordingAsync();
-        }
-        finally
-        {
-            _recordingTransition = false;
-            _recordingStateChangedAt = DateTimeOffset.Now;
-        }
-    }
+    internal Task StartNewRecordingFromEditorAsync() => StartRecordingUnifiedAsync();
 
     internal async Task StartRecordingFromEditorAsync()
     {
@@ -2258,7 +2254,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _editorWindow = null;
         }
 
-        if (!_isRecording)
+        // 只有"用户主动关掉查看器"才顺带结束程序。
+        // 录制流程里也会关查看器（收起界面），那不是用户想退出，
+        // 若在这里 Close() 主窗口，会把整个程序关掉、停止后也弹不出查看器。
+        if (!_isRecording && !_recordingTransition)
         {
             Close();
         }
