@@ -52,6 +52,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private WinForms.ToolStripMenuItem? _trayPauseItem;
     private int _pendingTypingKeyCount;
     private bool _isRecording;
+
+    /// <summary>
+    /// 当前会话是否已经「开始」（内存里有步骤，或刚从存档载入）。
+    /// 用途：EnsureSession 只有在此为 false 时才新建会话——否则录制过程中
+    /// 每记录一步都会因「清单文件还没写出」把步骤列表整个清空（v0.3.3 引入的严重回归）。
+    /// </summary>
+    private bool _sessionHasBegun;
     private readonly ScrollAggregator _scrollAggregator = new();
     private DispatcherTimer? _scrollFlushTimer;
     private int _lastScrollX;
@@ -1325,6 +1332,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         LoadSession(session);
+        _sessionHasBegun = true;   // 从存档载入的会话有效，后续绝不能重置
         ShowSessionEditor();
     }
 
@@ -1797,7 +1805,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// </summary>
     private async Task BeginFreshRecordingAsync()
     {
-        await SaveSessionAsync(showMessage: false);
+        // 只有真的有步骤才保存：否则每次开录都会留下一条 0 步的空记录。
+        if (Steps.Count > 0)
+        {
+            await SaveSessionAsync(showMessage: false);
+        }
+
         ResetSession();
         await StartRecordingAsync();
     }
@@ -1805,7 +1818,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>从步骤查看界面发起"全新录制"：先保存当前会话，再新建会话并开始录制。</summary>
     internal async Task StartNewRecordingFromEditorAsync()
     {
-        await SaveSessionAsync(showMessage: false);
+        if (Steps.Count > 0)
+        {
+            await SaveSessionAsync(showMessage: false);
+        }
+
         _editorWindow?.Hide();
         ResetSession();
         Show();
@@ -1880,20 +1897,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// </summary>
     private void EnsureSession()
     {
-        var sessionDirectory = string.IsNullOrWhiteSpace(_session.SessionDirectory)
-            ? _session.OutputDirectory
-            : _session.SessionDirectory;
-
-        if (!string.IsNullOrWhiteSpace(sessionDirectory))
+        // 会话已开始（录制中、已有步骤、或刚载入存档）⇒ 绝不重置。
+        // 不能用「清单文件是否存在」判断：录制中清单还没写出，
+        // 那样每记一步都会清空列表，导致十几个操作只剩最后一条。
+        if (_sessionHasBegun)
         {
-            var sessionFile = Path.Combine(sessionDirectory, "session.json");
-            if (File.Exists(sessionFile))
-            {
-                return;
-            }
+            return;
         }
 
         ResetSession();
+        _sessionHasBegun = true;
     }
 
     private void ResetSession()
@@ -1912,6 +1925,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         // 历史缺陷：启动即建目录 + EnsureSession 用"目录存在"判断会话有效
         // ⇒ 每次启动都留下一个空会话目录（实测 211 个目录中有 198 个是空的）。
         Steps.Clear();
+        _sessionHasBegun = false;
         SetEditorTitle(_session.Title);
         UpdateSessionSummary();
     }
