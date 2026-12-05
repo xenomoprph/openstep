@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Linq;
 using OpenSteps.Core.Models;
 using OpenSteps.Core.Services;
 using System.Windows;
@@ -408,9 +409,9 @@ public partial class SessionEditorWindow : Window
     }
 
     /// <summary>
-    /// 判断"哪些任务起点已经滚出视口顶部"。
-    /// 虚拟化下不能靠像素估算：先找**第一个已实例化的项**，它之前的项必然已经滚过去了；
-    /// 已实例化的项再用相对视口的 Y 坐标判定（超过顶部 8px 算滚过）。
+    /// 常驻目录：**所有**任务起点都列在左侧（垂直居中），不再按"是否滚出视口"增减——
+    /// 滚回去也不会消失，用户随时能一眼看到这个会话被分成了哪几段。
+    /// 颜色跟随任务；当前正在看的那一段更长、更实。
     /// </summary>
     private void UpdateTaskDock()
     {
@@ -419,58 +420,37 @@ public partial class SessionEditorWindow : Window
             return;
         }
 
-        var passed = new List<RecordedStep>();
-        var scrollViewer = FindVisualChild<ScrollViewer>(StepsList);
-        if (scrollViewer is not null && StepsList.Items.Count > 0)
+        var taskStarts = new List<RecordedStep>();
+        foreach (var step in _controller.Steps)
         {
-            var firstRealized = -1;
-            for (var i = 0; i < StepsList.Items.Count; i++)
+            if (step.IsTaskStart)
             {
-                if (StepsList.ItemContainerGenerator.ContainerFromIndex(i) is FrameworkElement)
-                {
-                    firstRealized = i;
-                    break;
-                }
-            }
-
-            if (firstRealized >= 0)
-            {
-                for (var i = 0; i < _controller.Steps.Count; i++)
-                {
-                    var step = _controller.Steps[i];
-                    if (!step.IsTaskStart)
-                    {
-                        continue;
-                    }
-
-                    if (i < firstRealized)
-                    {
-                        passed.Add(step);
-                        continue;
-                    }
-
-                    if (StepsList.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement container)
-                    {
-                        continue;
-                    }
-
-                    try
-                    {
-                        var y = container.TransformToAncestor(scrollViewer).Transform(new Point(0, 0)).Y;
-                        if (y < -8)
-                        {
-                            passed.Add(step);
-                        }
-                    }
-                    catch (Exception)
-                    {
-                        // 容器正在被回收等瞬态情形：本轮跳过，下一轮再判
-                    }
-                }
+                taskStarts.Add(step);
             }
         }
 
-        var signature = string.Join(",", passed.Select(step => step.Id));
+        // 当前正在看的是哪一段：用"第一个已实例化的项"作视口顶部（虚拟化下唯一可靠的参照）
+        var firstVisible = 0;
+        for (var i = 0; i < StepsList.Items.Count; i++)
+        {
+            if (StepsList.ItemContainerGenerator.ContainerFromIndex(i) is FrameworkElement)
+            {
+                firstVisible = i;
+                break;
+            }
+        }
+
+        var active = -1;
+        for (var i = 0; i < taskStarts.Count; i++)
+        {
+            if (taskStarts[i].Index - 1 <= firstVisible)
+            {
+                active = i;
+            }
+        }
+
+        var signature = string.Join(",", taskStarts.Select(step => $"{step.Id:N}:{step.TaskColorIndex}:{step.TaskTitle}"))
+            + "|" + active;
         if (signature == _taskDockSignature)
         {
             return;
@@ -479,21 +459,21 @@ public partial class SessionEditorWindow : Window
         _taskDockSignature = signature;
         TaskDock.Children.Clear();
 
-        foreach (var step in passed)
+        for (var i = 0; i < taskStarts.Count; i++)
         {
-            var task = step;
+            var step = taskStarts[i];
+            var isActive = i == active;
+            var name = string.IsNullOrWhiteSpace(step.TaskTitle) ? "未命名任务" : step.TaskTitle!.Trim();
             var button = new Button
             {
-                Style = (Style)FindResource("TaskDockButton"),
-                Background = TaskPalette.Fill(step.TaskColorIndex),
-                BorderBrush = TaskPalette.Accent(step.TaskColorIndex),
-                Content = step.Index,
-                ToolTip = string.IsNullOrWhiteSpace(step.TaskTitle)
-                    ? $"任务起点 · 第 {step.Index} 步"
-                    : $"{step.TaskTitle!.Trim()} · 第 {step.Index} 步",
+                Style = (Style)FindResource("TaskDockBar"),
+                Background = TaskPalette.Accent(step.TaskColorIndex),
+                Width = isActive ? 22 : 14,
+                Opacity = isActive ? 1.0 : 0.5,
+                ToolTip = $"{name} · 第 {step.Index} 步起（点一下跳回去）",
                 Tag = step
             };
-            button.Click += (_, _) => JumpToStep(task);
+            button.Click += (_, _) => JumpToStep(step);
             TaskDock.Children.Add(button);
         }
     }
@@ -800,6 +780,9 @@ public partial class SessionEditorWindow : Window
     {
         _autosaveTimer.Stop();
         await _controller.AutosaveSessionFromEditorAsync();
+
+        // 注释框改了要立刻反映成浅黄高亮；描述框（标题）改了不影响高亮，这里一起刷新也无害。
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => StepsList.Items.Refresh()));
     }
 
     private void SessionEditorWindow_Closing(object? sender, CancelEventArgs e)

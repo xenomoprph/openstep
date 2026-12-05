@@ -73,6 +73,63 @@ public sealed class StepTitleGeneratorTests
     }
 
     [Fact]
+    public void Generate_UsesTypedTextAsTitle()
+    {
+        var step = new RecordedStep
+        {
+            ActionType = StepActionType.TextEntry,
+            InputTargetName = "Search",
+            InputText = "333",
+            KeyboardInputDetected = true
+        };
+
+        // 口径：输入框里一律写「输入 X」，不写「按下 3」——一次输入是一段话，不拆成逐键
+        Assert.Equal("输入 “333”", _generator.Generate(step));
+    }
+
+    [Fact]
+    public void Generate_TruncatesLongTypedText()
+    {
+        var step = new RecordedStep
+        {
+            ActionType = StepActionType.TextEntry,
+            InputText = new string('字', 120)
+        };
+
+        var title = _generator.Generate(step);
+
+        Assert.StartsWith("输入 “", title);
+        Assert.EndsWith("…”", title);
+        Assert.True(title.Length < 100, $"标题应当截断，实际 {title.Length} 字");
+    }
+
+    [Fact]
+    public void Generate_ReplacesLineBreaksInTypedText()
+    {
+        var step = new RecordedStep
+        {
+            ActionType = StepActionType.TextEntry,
+            InputText = "第一行\n第二行"
+        };
+
+        Assert.Equal("输入 “第一行 第二行”", _generator.Generate(step));
+    }
+
+    [Fact]
+    public void Generate_KeepsTypedTextEvenWhenMarkedSensitive()
+    {
+        // 用户口径：密码框识别不可靠，宁可记录后自己删，也不要在描述里留空
+        var step = new RecordedStep
+        {
+            ActionType = StepActionType.TextEntry,
+            InputText = "p@ss",
+            IsSensitiveInput = true
+        };
+
+        Assert.Equal("输入 “p@ss”", _generator.Generate(step));
+    }
+
+    [Fact]
     public void Generate_CreatesTextEntryTitleForNamedTarget()
     {
         var step = new RecordedStep

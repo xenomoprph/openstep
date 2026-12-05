@@ -25,6 +25,37 @@ public sealed class MarkdownExporterTests
     }
 
     [Fact]
+    public void MarkdownBuilder_EmitsFullTypedTextAsQuote()
+    {
+        var session = new RecordingSession { Title = "输入" };
+        session.Steps.Add(new RecordedStep
+        {
+            ActionType = StepActionType.TextEntry,
+            GeneratedTitle = "输入 “这是一段…”",
+            InputText = "这是一段完整的输入内容"
+        });
+
+        var markdown = new MarkdownBuilder().BuildMarkdown(session);
+
+        Assert.Contains("> 输入内容：这是一段完整的输入内容", markdown);
+    }
+
+    [Fact]
+    public void MarkdownBuilder_KeepsTypedTextAcrossLineBreaks()
+    {
+        var session = new RecordingSession { Title = "多行" };
+        session.Steps.Add(new RecordedStep
+        {
+            ActionType = StepActionType.TextEntry,
+            InputText = "第一行\n第二行"
+        });
+
+        var markdown = new MarkdownBuilder().BuildMarkdown(session);
+
+        Assert.Contains("> 输入内容：第一行  \n> 第二行", markdown);
+    }
+
+    [Fact]
     public void MarkdownBuilder_UsesEditedTitleOverGeneratedTitle()
     {
         var session = new RecordingSession { Title = "Titles" };

@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -51,6 +52,20 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private WinForms.NotifyIcon? _trayIcon;
     private WinForms.ToolStripMenuItem? _trayPauseItem;
     private int _pendingTypingKeyCount;
+
+    /// <summary>本段输入按下的字符（ASCII/英文准确；中文输入法只有拼音，靠读控件文本纠正）。</summary>
+    private readonly StringBuilder _typingBuffer = new();
+
+    /// <summary>"这段输入开始前"控件文本的快照任务：异步读，封口时再用，不阻塞按键链路。</summary>
+    private Task<string?>? _typingBeforeRead;
+
+    /// <summary>本段输入是否已经截过图（截图在停顿 0.9 秒时先拍，封口时不再重拍）。</summary>
+    private bool _typingScreenshotTaken;
+
+    private HotkeyHook? _noteHotkeyHook;
+    private StepNoteWindow? _noteWindow;
+    private IntPtr _noteWindowHandle;
+
     private bool _isRecording;
 
     /// <summary>
@@ -111,8 +126,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             await LoadSettingsAsync();
             StartHotkeyHook();
         };
-        _typingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
-        _typingTimer.Tick += async (_, _) => await FinalizePendingTypingAsync();
+        // 输入封口不再按"停顿多久"判定（用户口径：回车 / 退格 / 换动作才算一句话结束）。
+        // 这个定时器只负责"敲字停下来后先补一张截图"——否则一整段话不回车，截图会拖到停止录制时才拍。
+        _typingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+        _typingTimer.Tick += async (_, _) => await CapturePendingTypingScreenshotAsync();
         _recordingStatusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _recordingStatusTimer.Tick += (_, _) => RefreshRecordingStatus();
         ResetSession();
@@ -712,8 +729,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         return completion.Task;
     }
 
-    private void PauseRecording_Click(object sender, RoutedEventArgs e)
+    private async void PauseRecording_Click(object sender, RoutedEventArgs e)
     {
+        if (!_isPaused)
+        {
+            // 暂停前把正在敲的那句话封口，免得停止/继续之后它才落进步骤里
+            await FinalizePendingTypingAsync();
+        }
+
         _isPaused = !_isPaused;
         RefreshRecordingStatus();
     }
@@ -759,6 +782,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _keyboardHook = new GlobalKeyboardHook(ShouldIgnoreKeyboard);
             _keyboardHook.KeyboardInputCaptured += KeyboardHook_KeyboardInputCaptured;
             _keyboardHook.Start();
+
+            StartNoteHotkeyHook();
 
             ShowRecordingTray();
             if (!_mainWindowClosed)
@@ -1178,7 +1203,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         if (input.Kind == KeyboardInputKind.Text)
         {
-            AddTextKeyToPendingStep();
+            AddTextKeyToPendingStep(input);
             return;
         }
 
@@ -1186,10 +1211,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         // 录制的开始/停止热键本身不该入册：它只是操作本程序的开关，
         // 却被键盘钩子当成普通按键记了一步（实测每次用 F9 停止都会多一条「按下 F9」）。
-        var hotkey = _settings.Hotkey;
-        if (!string.IsNullOrWhiteSpace(hotkey)
-            && (string.Equals(input.KeyName, hotkey, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(input.ShortcutName, hotkey, StringComparison.OrdinalIgnoreCase)))
+        if (IsHotkeyEvent(input, _settings.Hotkey) || IsHotkeyEvent(input, _settings.NoteHotkey))
         {
             return;
         }
@@ -1203,7 +1225,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         await RefreshKeyboardActionScreenshotAsync(step);
     }
 
-    private void AddTextKeyToPendingStep()
+    private void AddTextKeyToPendingStep(KeyboardInputEventArgs input)
     {
         var isNewTypingRun = _pendingTypingStep is null;
         var step = _pendingTypingStep ?? CreateOrUpdateTextEntryStep();
@@ -1211,12 +1233,27 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (isNewTypingRun)
         {
             _pendingTypingKeyCount = step.KeyCount ?? 0;
+            _typingBuffer.Clear();
+            _typingScreenshotTaken = false;
+            // 这一段开始前的控件全文：异步读，封口时用来 diff 出"真正上屏的文字"（覆盖中文输入法）。
+            _typingBeforeRead = ReadFocusedTextAsync();
         }
 
         _pendingTypingKeyCount++;
+        if (input.Character is { } character && !char.IsControl(character))
+        {
+            _typingBuffer.Append(character);
+        }
+
         step.KeyboardInputDetected = true;
-        step.TypedCharactersStored = false;
         step.KeyCount = step.IsSensitiveInput ? null : _pendingTypingKeyCount;
+
+        // 敲字过程中先用按键缓冲显示（英文/占位符与最终结果一致；中文输入法会在封口时被纠正成上屏文字）
+        if (_typingBuffer.Length > 0)
+        {
+            step.InputText = _typingBuffer.ToString();
+            step.TypedCharactersStored = true;
+        }
 
         var title = _titleGenerator.GenerateWithReason(step);
         step.GeneratedTitle = title.Title;
@@ -1224,8 +1261,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         step.UserTitle = step.GeneratedTitle;
 
         RefreshStepViews();
-        _typingTimer.Stop();
-        _typingTimer.Start();
+        if (!_typingScreenshotTaken)
+        {
+            _typingTimer.Stop();
+            _typingTimer.Start();
+        }
+    }
+
+    private static bool IsHotkeyEvent(KeyboardInputEventArgs input, string? hotkey)
+    {
+        return !string.IsNullOrWhiteSpace(hotkey)
+            && (string.Equals(input.KeyName, hotkey, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(input.ShortcutName, hotkey, StringComparison.OrdinalIgnoreCase));
     }
 
     private RecordedStep CreateOrUpdateTextEntryStep()
@@ -1375,17 +1422,235 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
+    /// <summary>敲字停顿后先补一张截图（封口由回车/退格/换动作触发，不靠停顿）。</summary>
+    private async Task CapturePendingTypingScreenshotAsync()
+    {
+        _typingTimer.Stop();
+        if (_pendingTypingStep is not { } step || _typingScreenshotTaken)
+        {
+            return;
+        }
+
+        _typingScreenshotTaken = true;
+        await RefreshStepScreenshotAsync(step, "text", ScreenshotMarker.Keyboard);
+    }
+
     private async Task FinalizePendingTypingAsync()
     {
         _typingTimer.Stop();
         if (_pendingTypingStep is { } step)
         {
-            await RefreshStepScreenshotAsync(step, "text", ScreenshotMarker.Keyboard);
+            var typed = await ResolveTypedTextAsync();
+            if (typed is not null)
+            {
+                step.InputText = string.IsNullOrWhiteSpace(typed) ? null : typed;
+                step.TypedCharactersStored = !string.IsNullOrWhiteSpace(typed);
+            }
+
+            // 封口时重算标题：中文输入法下"输入 nihao"要变成"输入“你好”"。
+            var title = _titleGenerator.GenerateWithReason(step);
+            step.GeneratedTitle = title.Title;
+            step.GeneratedTitleReason = title.Reason;
+            step.UserTitle = step.GeneratedTitle;
+
+            if (!_typingScreenshotTaken)
+            {
+                _typingScreenshotTaken = true;
+                await RefreshStepScreenshotAsync(step, "text", ScreenshotMarker.Keyboard);
+            }
         }
 
         _pendingTypingStep = null;
         _pendingTypingKeyCount = 0;
+        _typingBuffer.Clear();
+        _typingBeforeRead = null;
+        _typingScreenshotTaken = false;
         RefreshStepViews();
+    }
+
+    /// <summary>
+    /// 得出这一段"真正上屏的文字"。
+    /// ① 英文/数字直接敲 ⇒ 按键缓冲最准（读控件文本时字已上屏，diff 会少掉开头几个字）；
+    /// ② 含中文等非 ASCII（输入法上屏）⇒ 用「输入前 / 输入后」控件全文的差异，这才是真正的上屏文字；
+    /// ③ 读不到控件文本（自绘界面、游戏）⇒ 退回按键缓冲。
+    /// </summary>
+    private async Task<string?> ResolveTypedTextAsync()
+    {
+        var buffer = _typingBuffer.ToString();
+
+        // 输入前快照若还没读完就不再等它：封口要快，不能让回车/热键卡住。
+        string? before = null;
+        if (_typingBeforeRead is { IsCompleted: true })
+        {
+            try
+            {
+                before = _typingBeforeRead.Result;
+            }
+            catch (Exception)
+            {
+                before = null;
+            }
+        }
+
+        var after = await ReadFocusedTextAsync().ConfigureAwait(true);
+        var diff = TypedTextDiff.ExtractInserted(before, after);
+
+        if (!string.IsNullOrEmpty(diff) && (buffer.Length == 0 || ContainsNonAscii(diff)))
+        {
+            return diff.Trim();
+        }
+
+        if (buffer.Length > 0)
+        {
+            return buffer.Trim();
+        }
+
+        return string.IsNullOrEmpty(diff) ? null : diff.Trim();
+    }
+
+    private static bool ContainsNonAscii(string value)
+    {
+        foreach (var character in value)
+        {
+            if (character > 0x7F)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>读焦点控件全文（UIA）。给 700ms 上限：目标无响应时不能把录制拖住。</summary>
+    private async Task<string?> ReadFocusedTextAsync()
+    {
+        try
+        {
+            var read = Task.Run(() => _uiAutomationService.TryGetFocusedText());
+            var finished = await Task.WhenAny(read, Task.Delay(300)).ConfigureAwait(true);
+            return finished == read ? await read.ConfigureAwait(true) : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    // ────────── 注释热键（F8）：暂停录制 → 置顶输入框 → 写进最近一步的注释 → 继续 ──────────
+
+    private void StartNoteHotkeyHook()
+    {
+        var combo = string.IsNullOrWhiteSpace(_settings.NoteHotkey) ? "F8" : _settings.NoteHotkey.Trim();
+        try
+        {
+            _noteHotkeyHook = new HotkeyHook { Hotkey = combo };
+            _noteHotkeyHook.HotkeyPressed += NoteHotkey_HotkeyPressed;
+            _noteHotkeyHook.Start();
+        }
+        catch (Exception)
+        {
+            // 装不上不影响录制主流程
+            _noteHotkeyHook?.Dispose();
+            _noteHotkeyHook = null;
+        }
+    }
+
+    private static void LogNote(string message)
+    {
+        try
+        {
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_note.log"),
+                $"{DateTimeOffset.Now:HH:mm:ss.fff} {message}\n");
+        }
+        catch (Exception)
+        {
+            // 日志失败不影响功能
+        }
+    }
+
+    private void NoteHotkey_HotkeyPressed(object? sender, string combo)
+    {
+        if (!_isRecording || _isPaused || _capturingHotkey || _noteWindow is not null)
+        {
+            return;
+        }
+
+        _ = Dispatcher.InvokeAsync(async () => await ShowStepNoteAsync());
+    }
+
+    private async Task ShowStepNoteAsync()
+    {
+        if (!_isRecording || _isPaused || _noteWindow is not null || Steps.Count == 0)
+        {
+            return;
+        }
+
+        // 注释是写给"用户此刻看到的那一步"的：先记住目标，再把正在敲的这半句封口
+        // （封口只会改写这一步的标题，不会换掉对象）。
+        var target = Steps.LastOrDefault();
+        if (target is null)
+        {
+            return;
+        }
+
+        LogNote($"F8 触发：目标=第 {target.Index} 步，待封口={_pendingTypingStep is not null}");
+        await FinalizePendingTypingAsync();
+
+        var previousForeground = NativeMethodsForApp.GetForegroundWindow();
+        _isPaused = true;   // 写注释期间的按键不属于被录制的操作
+        RefreshRecordingStatus();
+
+        var window = new StepNoteWindow(target.Index, target.DisplayTitle, target.UserDescription);
+        _noteWindow = window;
+        window.Closed += (_, _) =>
+        {
+            _noteWindow = null;
+            _noteWindowHandle = IntPtr.Zero;
+
+            LogNote($"注释框关闭：已保存={window.Saved} 文本长度={(window.NoteText ?? string.Empty).Length}");
+            if (window.Saved)
+            {
+                target.UserDescription = window.NoteText;
+                RefreshStepViews();
+                _ = SaveSessionAsync(showMessage: false);
+            }
+
+            _isPaused = false;
+            RefreshRecordingStatus();
+
+            if (previousForeground != IntPtr.Zero)
+            {
+                NativeMethodsForApp.SetForegroundWindow(previousForeground);
+            }
+        };
+
+        try
+        {
+            window.Show();
+            window.Activate();
+            _noteWindowHandle = new WindowInteropHelper(window).Handle;
+            NativeMethodsForApp.ForceForeground(_noteWindowHandle);
+            window.FocusNoteBox();
+            LogNote($"注释框已显示：handle={_noteWindowHandle} 前台={NativeMethodsForApp.GetForegroundWindow()}");
+        }
+        catch (Exception ex)
+        {
+            _noteWindow = null;
+            _noteWindowHandle = IntPtr.Zero;
+            _isPaused = false;
+            RefreshRecordingStatus();
+            try
+            {
+                System.IO.File.AppendAllText(
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_note.log"),
+                    $"{DateTimeOffset.Now:O} 打开注释框失败：{ex}\n\n");
+            }
+            catch (Exception)
+            {
+                // 日志失败无能为力
+            }
+        }
     }
 
     /// <summary>停止流程的分步留痕：哪一步没走完，一眼能看出来。</summary>
@@ -2427,6 +2692,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private bool IsTrailingStopNoiseStep(RecordedStep step)
     {
+        // ⚠️ 只对**指针类**步骤做"是否点到本程序/任务栏"的判定。
+        // 键盘步骤是沿用上一步的坐标（它自己没有点击位置），而录制结束时注释框/查看器正好盖在
+        // 屏幕中间——按坐标判就会把刚录的最后一步误判成"点了本程序"删掉（实测：最后那条
+        // 「按下 Enter」连同挂在它上面的注释一起消失）。
+        if (step.ActionType is StepActionType.Shortcut or StepActionType.SpecialKey or StepActionType.TextEntry)
+        {
+            return false;
+        }
+
         var classification = _clickTargetClassifier.ClassifyPoint(step.ClickX, step.ClickY, GetOpenStepsWindowHandles()).Classification;
         if (classification is ClickClassification.OpenStepsWindow or ClickClassification.TaskbarOrShell)
         {
@@ -2787,6 +3061,19 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             _keyboardHook = null;
         }
+
+        try
+        {
+            if (_noteHotkeyHook is not null)
+            {
+                _noteHotkeyHook.HotkeyPressed -= NoteHotkey_HotkeyPressed;
+                _noteHotkeyHook.Dispose();
+            }
+        }
+        finally
+        {
+            _noteHotkeyHook = null;
+        }
     }
 
     private bool ContainsMainWindowPoint(int x, int y)
@@ -2870,6 +3157,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         var mainHandle = new WindowInteropHelper(this).Handle;
         if (foreground == mainHandle)
+        {
+            return true;
+        }
+
+        // 注释框里的输入是"写给自己的备注"，不该被当成被录制的操作
+        if (_noteWindowHandle != IntPtr.Zero && foreground == _noteWindowHandle)
         {
             return true;
         }

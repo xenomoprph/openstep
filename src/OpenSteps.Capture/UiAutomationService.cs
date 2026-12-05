@@ -108,6 +108,58 @@ public sealed class UiAutomationService
     }
 
     /// <summary>
+    /// 读当前焦点控件的**完整文本**（"用户到底输入了什么"靠它）。
+    ///
+    /// 为什么不用按键拼字：输入法上屏的是汉字、按键给的是拼音。读控件文本再前后对比，
+    /// 拿到的是真正的上屏内容（粘贴、自动补全也一并覆盖）。
+    /// 读不到（自绘画布、游戏输入框、部分 Electron 应用）返回 null，由调用方退回按键缓冲。
+    /// </summary>
+    public string? TryGetFocusedText()
+    {
+        try
+        {
+            var element = AutomationElement.FocusedElement;
+            return element is null ? null : TryGetElementText(element);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>先试 ValuePattern（标准编辑框最快），再试 TextPattern（浏览器/Electron 走这条）。</summary>
+    public static string? TryGetElementText(AutomationElement element)
+    {
+        try
+        {
+            if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var valuePattern)
+                && valuePattern is ValuePattern value)
+            {
+                return value.Current.Value;
+            }
+        }
+        catch (Exception)
+        {
+            // 控件不支持或不许读：继续试下一种
+        }
+
+        try
+        {
+            if (element.TryGetCurrentPattern(TextPattern.Pattern, out var textPattern)
+                && textPattern is TextPattern text)
+            {
+                return text.DocumentRange.GetText(-1);
+            }
+        }
+        catch (Exception)
+        {
+            // 同上
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// 名称过长时，尝试用「按坐标取文本范围」的接口，取到点击位置真正对应的文字。
     ///
     /// 三级策略（逐级降低要求，任一成功即返回）：

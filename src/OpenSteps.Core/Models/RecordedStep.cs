@@ -223,6 +223,16 @@ public sealed class RecordedStep
 
     public bool TypedCharactersStored { get; set; }
 
+    /// <summary>
+    /// 上屏后的输入文本（"一句话"＝一个步骤：回车 / 退格 / 换动作才封口）。
+    /// 标题里只放截断后的预览，完整内容存在这里，导出时以引用行给出原文。
+    /// </summary>
+    public string? InputText { get; set; }
+
+    /// <summary>视图用：是否有用户写的注释（有注释的步骤在查看器里浅黄高亮）。**不入库**。</summary>
+    [JsonIgnore]
+    public bool HasUserNote => !string.IsNullOrWhiteSpace(UserDescription);
+
     [System.Text.Json.Serialization.JsonIgnore]
     public string DisplayTitle => string.IsNullOrWhiteSpace(UserTitle) ? GeneratedTitle : UserTitle!;
 

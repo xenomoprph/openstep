@@ -149,7 +149,13 @@ public sealed class GlobalKeyboardHook : IDisposable
 
         if (IsPrintableTypingKey(vkCode) || vkCode == 0x20)
         {
-            return new KeyboardInputEventArgs(KeyboardInputKind.Text, shift ? "Shift+Text" : "Text", null);
+            // 同时给出字符：中文输入法下这里只是拼音字母，仅当"读不到控件文本"时用作兜底。
+            return new KeyboardInputEventArgs(
+                KeyboardInputKind.Text,
+                shift ? "Shift+Text" : "Text",
+                null,
+                vkCode,
+                KeyboardTextNative.TryGetChar((uint)vkCode));
         }
 
         return null;

@@ -66,6 +66,14 @@ public sealed class MarkdownBuilder
             markdown.AppendLine();
         }
 
+        if (!string.IsNullOrWhiteSpace(step.InputText))
+        {
+            // 标题里的内容会截断到 80 字；原文放引用行，读文档/AI 都能拿到完整内容。
+            var quoted = step.InputText!.Trim().Replace("\n", "  \n> ");
+            markdown.AppendLine($"> 输入内容：{quoted}");
+            markdown.AppendLine();
+        }
+
         if (!string.IsNullOrWhiteSpace(step.UserDescription))
         {
             markdown.AppendLine(step.UserDescription.Trim());

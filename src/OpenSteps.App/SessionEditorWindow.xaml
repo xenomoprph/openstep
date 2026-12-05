@@ -11,6 +11,35 @@
         <local:TaskTintConverter x:Key="TaskTint" />
 
         <!--  悬浮目录里的小色块按钮（与左栏数字徽章同尺寸，视觉上像"钉住的徽章"）  -->
+        <!--
+            常驻任务目录：左侧垂直居中的一列小横条（颜色＝任务色）。
+            当前所在任务更长、更实；其余更短、半透明。鼠标移上去会变粗提示"可点"。
+        -->
+        <Style x:Key="TaskDockBar" TargetType="Button">
+            <Setter Property="Height" Value="14" />
+            <Setter Property="Margin" Value="0,0,0,2" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="Transparent">
+                            <Border x:Name="Bar"
+                                    Height="3"
+                                    CornerRadius="1.5"
+                                    Background="{TemplateBinding Background}"
+                                    VerticalAlignment="Center" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bar" Property="Height" Value="5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="TaskDockButton" TargetType="Button">
             <Setter Property="Width" Value="30" />
             <Setter Property="Height" Value="30" />
@@ -230,10 +259,24 @@
 
                                 <!--  Step card  -->
                                 <Border Grid.Column="1"
-                                        Background="{StaticResource PanelBackgroundBrush}"
-                                        BorderBrush="{StaticResource BorderSoftBrush}"
                                         BorderThickness="1"
                                         CornerRadius="12">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{StaticResource PanelBackgroundBrush}" />
+                                            <Setter Property="BorderBrush" Value="{StaticResource BorderSoftBrush}" />
+                                            <Style.Triggers>
+                                                <!--
+                                                    有用户注释的步骤浅黄高亮：F8 现场写的，或在"注释"框里手填的都算。
+                                                    只改"描述"（标题）不算——那是步骤正文，不是备注。
+                                                -->
+                                                <DataTrigger Binding="{Binding HasUserNote}" Value="True">
+                                                    <Setter Property="Background" Value="#FFF9E0" />
+                                                    <Setter Property="BorderBrush" Value="#F0E1A6" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
                                     <Border.Effect>
                                         <DropShadowEffect Color="#1F2937" BlurRadius="14" ShadowDepth="2" Opacity="0.05" />
                                     </Border.Effect>
@@ -441,10 +484,10 @@
                 -->
                 <StackPanel x:Name="TaskDock"
                             Panel.ZIndex="5"
-                            Width="30"
+                            Width="26"
                             HorizontalAlignment="Left"
-                            VerticalAlignment="Top"
-                            Margin="3,32,0,0" />
+                            VerticalAlignment="Center"
+                            Margin="3,0,0,0" />
 
 
                 <!--

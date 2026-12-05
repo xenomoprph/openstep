@@ -136,6 +136,7 @@ public sealed class MarkdownExporter
         html.AppendLine("h1{margin-top:0;font-size:32px} h2{margin-top:34px;border-top:1px solid #d7e7ed;padding-top:24px} h3{margin-top:26px;font-size:18px}");
         html.AppendLine("img{max-width:100%;border:1px solid #d7e7ed;border-radius:10px;background:#eef7fa}");
         html.AppendLine("p{white-space:pre-wrap}");
+        html.AppendLine("p.input{background:#FFF9E0;border-left:3px solid #F2C94C;border-radius:6px;padding:9px 12px;margin:10px 0}");
         html.AppendLine(".guide{background:#f6f9fb;border:1px solid #e3e7ee;border-radius:10px;padding:14px 18px;font-size:13px;color:#5a6573}");
         html.AppendLine(".guide ul{margin:8px 0 0;padding-left:20px} .guide li{margin:4px 0}");
         html.AppendLine("</style>");
@@ -189,6 +190,11 @@ public sealed class MarkdownExporter
         if (!string.IsNullOrWhiteSpace(screenshotPath) && File.Exists(screenshotPath))
         {
             html.AppendLine($"<p><img src=\"images/step-{number:000}.png\" alt=\"第 {number} 步\"></p>");
+        }
+
+        if (!string.IsNullOrWhiteSpace(step.InputText))
+        {
+            html.AppendLine($"<p class=\"input\">{Encode(step.InputText.Trim())}</p>");
         }
 
         if (!string.IsNullOrWhiteSpace(step.UserDescription))

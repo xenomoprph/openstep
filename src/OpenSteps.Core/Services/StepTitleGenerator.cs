@@ -75,6 +75,15 @@ public sealed class StepTitleGenerator
 
         if (step.ActionType == StepActionType.TextEntry)
         {
+            var typed = step.InputText?.Trim();
+            if (!string.IsNullOrEmpty(typed))
+            {
+                // 键位口径统一为「输入 X」：一次输入是一段话，不再拆成「按下 3」。
+                var preview = typed.Length <= 80 ? typed : typed[..80] + "…";
+                preview = preview.Replace("\r", " ").Replace("\n", " ");
+                return new StepTitleResult($"输入 “{preview}”", "输入文本内容");
+            }
+
             if (step.IsSensitiveInput)
             {
                 return new StepTitleResult("输入了隐藏内容", "敏感文本输入");
