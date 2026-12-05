@@ -65,6 +65,31 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>本段输入开始前的控件全文（退格判断要用：文本没变 ⇒ 删的是候选/拼音）。</summary>
     private string? _typingBeforeText;
 
+    /// <summary>最近一次点击的屏幕坐标：Chromium/Electron 里焦点读不到文字时，用它按点重取元素。</summary>
+    private int _lastClickScreenX = int.MinValue;
+    private int _lastClickScreenY = int.MinValue;
+
+    /// <summary>
+    /// "点进这个输入框时"框里已有的文字（段前基线）。Chromium 读一次要几百毫秒，
+    /// 放在第一次按键时才读，往往读到的是"已经打进去的字"，diff 就永远为空。
+    /// </summary>
+    private string? _fieldBaselineText;
+    private bool _fieldBaselinePending;
+
+    /// <summary>空闲时"看"到的输入框文字（没有在打字时读）。用作下一段输入的基线。</summary>
+    private string? _idleFieldText;
+    private DateTimeOffset _idleFieldTextAt = DateTimeOffset.MinValue;
+    private bool _idlePollInFlight;
+
+    /// <summary>打字过程中"偷偷看"到的输入框文字：Chromium 一旦失焦就读不到了，只能边打边记。</summary>
+    private string? _observedFieldText;
+
+    /// <summary>本段输入期间"最短的一次"框内文字（通常是刚开打、还没上屏时）。没有基线时拿它当段前文本。</summary>
+    private string? _minObservedFieldText;
+    private bool _fieldObserveInFlight;
+    private readonly DispatcherTimer _fieldObserverTimer;
+    private readonly DispatcherTimer _idleFieldTimer;
+
     private HotkeyHook? _noteHotkeyHook;
     private StepNoteWindow? _noteWindow;
     private IntPtr _noteWindowHandle;
@@ -131,6 +156,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         };
         // 输入封口不再按"停顿多久"判定（用户口径：回车 / 退格 / 换动作才算一句话结束）。
         // 这个定时器只负责"敲字停下来后先补一张截图"——否则一整段话不回车，截图会拖到停止录制时才拍。
+        // Chromium/Electron：输入框一失焦（鼠标点别处）就读不到文字了，所以打字期间要边打边看，
+        // 封口时再用"最后一次看到的输入框内容"补上。
+        _fieldObserverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _fieldObserverTimer.Tick += async (_, _) => await ObserveFieldTextAsync();
+
+        // 空闲轮询：没在打字时也隔一会儿看一眼输入框。
+        // 目的：给"下一段输入"准备一个可靠的基线——第一次按键时才去读，往往已经晚了。
+        _idleFieldTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+        _idleFieldTimer.Tick += async (_, _) => await PollIdleFieldTextAsync();
+
         _typingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
         _typingTimer.Tick += async (_, _) => await CapturePendingTypingScreenshotAsync();
         _recordingStatusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -788,6 +823,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
             StartNoteHotkeyHook();
 
+            _idleFieldTimer.Start();
             ShowRecordingTray();
             if (!_mainWindowClosed)
             {
@@ -1067,6 +1103,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
         }
 
+        // 记住这个点：用户"点进输入框再打字"是最常见路径，后面读文字要靠它兜底
+        _lastClickScreenX = x;
+        _lastClickScreenY = y;
+
+        // 顺手把"这个输入框现在有什么"读下来当基线（此刻还在焦点上，读得到）
+        _ = RefreshFieldBaselineAsync();
+
         await Task.Delay(ActivationSettleDelayMs);
         if (!_isRecording || _isPaused)
         {
@@ -1256,9 +1299,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _pendingTypingKeyCount = step.KeyCount ?? 0;
             _typingBuffer.Clear();
             _typingScreenshotTaken = false;
-            _typingBeforeText = null;
-            // 这一段开始前的控件全文：异步读，封口时用来 diff 出"真正上屏的文字"（覆盖中文输入法）。
-            _typingBeforeRead = CaptureBeforeTextAsync();
+            _observedFieldText = null;
+            _minObservedFieldText = null;
+            // 段前文本优先级：刚刚空闲时读到的框内文字 > 点进来时读到的基线 > 现读一次
+            var idleFresh = (DateTimeOffset.Now - _idleFieldTextAt).TotalSeconds < 6;
+            _typingBeforeText = idleFresh
+                ? _idleFieldText ?? string.Empty
+                : _fieldBaselineText;
+            _typingBeforeRead = _typingBeforeText is not null ? null : CaptureBeforeTextAsync();
+            _fieldObserverTimer.Start();
         }
 
         _pendingTypingKeyCount++;
@@ -1487,6 +1536,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _typingBuffer.Clear();
         _typingBeforeRead = null;
         _typingScreenshotTaken = false;
+        _fieldObserverTimer.Stop();
+        if (!string.IsNullOrEmpty(_observedFieldText))
+        {
+            _fieldBaselineText = _observedFieldText;
+        }
+
         RefreshStepViews();
     }
 
@@ -1500,9 +1555,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         var buffer = _typingBuffer.ToString();
 
-        // 输入前快照若还没读完就不再等它：封口要快，不能让回车/热键卡住。
-        string? before = null;
-        if (_typingBeforeRead is { IsCompleted: true })
+        // 段前基线优先（点进来/空闲时读到的），没有才用"段开始时那次异步读取"的快照；
+        // 异步读若还没完成就不再等——封口要快，不能让回车/热键卡住。
+        string? before = _typingBeforeText ?? _minObservedFieldText;
+        if (before is null && _typingBeforeRead is { IsCompleted: true })
         {
             try
             {
@@ -1514,28 +1570,61 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             }
         }
 
-        var after = await ReadFocusedTextAsync(700).ConfigureAwait(true);
+        var afterRead = await ReadFocusedTextAsync(1200).ConfigureAwait(true);
+        var after = TypedTextDiff.NormalizeField(afterRead.IsField ? afterRead.Text : _observedFieldText);
+        before = TypedTextDiff.NormalizeField(before);
         var diff = TypedTextDiff.ExtractInserted(before, after);
+        LogTyped($"before={(before is null ? "null" : before.Length.ToString())}/{Short(before)} " +
+                 $"readField={afterRead.IsField} after={(after is null ? "null" : after.Length.ToString())}/{Short(after)} " +
+                 $"observed={(_observedFieldText is null ? "null" : _observedFieldText.Length.ToString())} " +
+                 $"buffer={buffer.Length} diff={(diff is null ? "null" : diff.Length.ToString())} " +
+                 $"diffHead={Short(diff)} bufferHead={Short(buffer)}");
 
         // 段前文本读得到、这次却没 diff 出东西：多半是输入法刚上屏还没落进控件，等一拍再读。
         if (string.IsNullOrEmpty(diff) && before is not null)
         {
             await Task.Delay(220).ConfigureAwait(true);
-            var retry = await ReadFocusedTextAsync(700).ConfigureAwait(true);
+            var retryRead = await ReadFocusedTextAsync(1200).ConfigureAwait(true);
+            var retry = retryRead.IsField ? retryRead.Text : _observedFieldText;
             diff = TypedTextDiff.ExtractInserted(before, retry) ?? diff;
         }
 
         if (!string.IsNullOrEmpty(diff) && (buffer.Length == 0 || ContainsNonAscii(diff)))
         {
+            LogTyped("选择 diff");
             return diff.Trim();
+        }
+
+        // diff 为空但输入框里已经有中文、而按键缓冲里没有中文：
+        // 说明"段前读数"没赶上（Chromium 读一次要一秒多），框里这些中文就是刚打上去的。
+        if (!string.IsNullOrEmpty(after)
+            && ContainsNonAscii(after)
+            && !ContainsNonAscii(buffer)
+            && !TypedTextDiff.IsPlaceholder(after))
+        {
+            LogTyped("选择 输入框全文");
+            return after.Trim();
         }
 
         if (buffer.Length > 0)
         {
+            LogTyped("选择 buffer");
             return buffer.Trim();
         }
 
+        LogTyped("选择 diff 兜底");
         return string.IsNullOrEmpty(diff) ? null : diff.Trim();
+    }
+
+    private static string Short(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return "-";
+        }
+
+        var head = value.Length <= 20 ? value : value[..20];
+        return head.Replace("\n", " ").Replace("\r", " ");
     }
 
     private static bool ContainsNonAscii(string value)
@@ -1554,9 +1643,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>读段前全文并缓存一份（退格判断要用"段前长什么样"）。</summary>
     private async Task<string?> CaptureBeforeTextAsync()
     {
-        var text = await ReadFocusedTextAsync().ConfigureAwait(true);
-        _typingBeforeText = text;
-        return text;
+        var read = await ReadFocusedTextAsync().ConfigureAwait(true);
+        // 只认"输入框里的字"：页面正文（浏览器整页文本）拿来 diff 只会得到垃圾
+        _typingBeforeText = read.IsField ? read.Text : null;
+        return _typingBeforeText;
     }
 
     /// <summary>
@@ -1572,7 +1662,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return false;
         }
 
-        var after = await ReadFocusedTextAsync().ConfigureAwait(true);
+        var afterRead = await ReadFocusedTextAsync().ConfigureAwait(true);
+        var after = afterRead.IsField ? afterRead.Text : null;
         if (after is null)
         {
             return false;
@@ -1607,18 +1698,121 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
-    /// <summary>读焦点控件全文（UIA）。超时上限可选：敲字途中要快，封口时可以多等一点。</summary>
-    private async Task<string?> ReadFocusedTextAsync(int timeoutMs = 300)
+    private static void LogTyped(string message)
     {
         try
         {
-            var read = Task.Run(() => _uiAutomationService.TryGetFocusedText());
-            var finished = await Task.WhenAny(read, Task.Delay(timeoutMs)).ConfigureAwait(true);
-            return finished == read ? await read.ConfigureAwait(true) : null;
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_typed.log"),
+                $"{DateTimeOffset.Now:HH:mm:ss.fff} {message}\n");
         }
         catch (Exception)
         {
-            return null;
+            // 日志失败不影响功能
+        }
+    }
+
+    /// <summary>读文本的结果：Text＝读到的内容；IsField＝这段内容是不是"输入框里的字"（页面正文不算）。</summary>
+    private readonly record struct FocusedTextRead(string? Text, bool IsField);
+
+    /// <summary>读焦点控件全文（UIA）。超时上限可选：敲字途中要快，封口时可以多等一点。</summary>
+    private async Task<FocusedTextRead> ReadFocusedTextAsync(int timeoutMs = 300)
+    {
+        var fallbackX = _lastClickScreenX;
+        var fallbackY = _lastClickScreenY;
+        try
+        {
+            var read = Task.Run(() =>
+            {
+                var text = _uiAutomationService.TryGetFocusedText(fallbackX, fallbackY, out var isField);
+                return new FocusedTextRead(text, isField);
+            });
+
+            var finished = await Task.WhenAny(read, Task.Delay(timeoutMs)).ConfigureAwait(true);
+            return finished == read ? await read.ConfigureAwait(true) : default;
+        }
+        catch (Exception)
+        {
+            return default;
+        }
+    }
+
+    /// <summary>没在打字时看一眼输入框，把"此刻框里有什么"记成下一段的基线。</summary>
+    private async Task PollIdleFieldTextAsync()
+    {
+        if (!_isRecording || _isPaused || _pendingTypingStep is not null || _idlePollInFlight)
+        {
+            return;
+        }
+
+        _idlePollInFlight = true;
+        try
+        {
+            var read = await ReadFocusedTextAsync(500).ConfigureAwait(true);
+            if (read.IsField)
+            {
+                _idleFieldText = TypedTextDiff.NormalizeField(read.Text) ?? string.Empty;
+                _idleFieldTextAt = DateTimeOffset.Now;
+            }
+        }
+        finally
+        {
+            _idlePollInFlight = false;
+        }
+    }
+
+    /// <summary>点进输入框时读一次"框里已有的内容"，作为这一段输入的基线。</summary>
+    private async Task RefreshFieldBaselineAsync()
+    {
+        if (_fieldBaselinePending)
+        {
+            return;
+        }
+
+        _fieldBaselinePending = true;
+        try
+        {
+            var read = await ReadFocusedTextAsync(800).ConfigureAwait(true);
+            if (read.IsField)
+            {
+                _fieldBaselineText = read.Text;
+            }
+        }
+        finally
+        {
+            _fieldBaselinePending = false;
+        }
+    }
+
+    /// <summary>打字过程中每 450ms 偷看一眼输入框：失焦之后就再也读不到了。</summary>
+    private async Task ObserveFieldTextAsync()
+    {
+        _fieldObserverTimer.Stop();
+        if (_pendingTypingStep is null || _fieldObserveInFlight)
+        {
+            return;
+        }
+
+        _fieldObserveInFlight = true;
+        try
+        {
+            var read = await ReadFocusedTextAsync(600).ConfigureAwait(true);
+            if (read.IsField && read.Text is not null)
+            {
+                _observedFieldText = read.Text;
+                if (_minObservedFieldText is null || read.Text.Length < _minObservedFieldText.Length)
+                {
+                    _minObservedFieldText = read.Text;
+                }
+            }
+        }
+        finally
+        {
+            _fieldObserveInFlight = false;
+            if (_pendingTypingStep is not null)
+            {
+                _fieldObserverTimer.Start();
+            }
         }
     }
 
@@ -1765,6 +1959,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         // 停止后彻底收尾：任何残留的定时器/捕获都可能在停止后继续操作界面或吃掉鼠标。
         _typingTimer.Stop();
+        _idleFieldTimer.Stop();
         _scrollFlushTimer?.Stop();
         _scrollAggregator.Reset();
         _lastClickStep = null;

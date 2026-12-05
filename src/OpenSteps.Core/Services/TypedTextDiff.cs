@@ -18,6 +18,21 @@ public static class TypedTextDiff
     }
 
     /// <summary>
+    /// Chromium 会把空输入框的"占位提示"（水印文字）也当成内容返回，且以 \uFEFF 开头。
+    /// 识别出来当空串处理，否则会被误当成"用户已经输入过的内容"。
+    /// </summary>
+    public static bool IsPlaceholder(string? text)
+    {
+        return text is { Length: > 0 } && text[0] == '\uFEFF';
+    }
+
+    /// <summary>占位提示归一成空串，其余原样返回。</summary>
+    public static string? NormalizeField(string? text)
+    {
+        return IsPlaceholder(text) ? string.Empty : text;
+    }
+
+    /// <summary>
     /// 返回「before → after」之间新增的文字；before/after 任一为 null（读取失败）时返回 null，
     /// 由调用方退回按键缓冲。两段相同 ⇒ 空字符串（有输入动作但没有新增内容）。
     ///

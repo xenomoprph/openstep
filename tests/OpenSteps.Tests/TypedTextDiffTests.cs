@@ -60,6 +60,32 @@ public sealed class TypedTextDiffTests
     }
 
     [Fact]
+    public void IsPlaceholder_DetectsChromiumWatermark()
+    {
+        // Chromium 空输入框返回的是"占位提示"，且以 U+FEFF 开头
+        Assert.True(TypedTextDiff.IsPlaceholder("\uFEFF\n今天帮你做些什么？"));
+        Assert.False(TypedTextDiff.IsPlaceholder("阿宝"));
+        Assert.False(TypedTextDiff.IsPlaceholder(""));
+        Assert.False(TypedTextDiff.IsPlaceholder(null));
+    }
+
+    [Fact]
+    public void NormalizeField_TurnsPlaceholderIntoEmpty()
+    {
+        Assert.Equal(string.Empty, TypedTextDiff.NormalizeField("\uFEFF\n占位文字"));
+        Assert.Equal("阿宝", TypedTextDiff.NormalizeField("阿宝"));
+        Assert.Null(TypedTextDiff.NormalizeField(null));
+    }
+
+    [Fact]
+    public void ExtractInserted_IgnoresWatermarkBaseline()
+    {
+        // 段前读到的是占位提示 ⇒ 归一成空串，整段就是用户输入的内容
+        var before = TypedTextDiff.NormalizeField("\uFEFF\n今天帮你做些什么？");
+        Assert.Equal("阿宝 ", TypedTextDiff.ExtractInserted(before, "阿宝 "));
+    }
+
+    [Fact]
     public void Normalize_UnifiesCarriageReturns()
     {
         Assert.Equal("a\nb\nc", TypedTextDiff.Normalize("a\r\nb\rc"));

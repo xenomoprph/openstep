@@ -114,12 +114,140 @@ public sealed class UiAutomationService
     /// 拿到的是真正的上屏内容（粘贴、自动补全也一并覆盖）。
     /// 读不到（自绘画布、游戏输入框、部分 Electron 应用）返回 null，由调用方退回按键缓冲。
     /// </summary>
-    public string? TryGetFocusedText()
+    /// <param name="fallbackX">最近一次点击的位置（屏幕像素）。Chromium/Electron 里焦点落在整个文档上、
+    /// 读不到文字时，用这个点重新取元素——用户通常就是"点进输入框再打字"。</param>
+    /// <param name="isField">返回的文字是不是"输入框里的字"（而不是整页文档正文）。
+    /// 页面正文不能当输入内容用——它和用户这一刻打的字没有关系。</param>
+    public string? TryGetFocusedText(int fallbackX, int fallbackY, out bool isField)
+    {
+        isField = false;
+
+        try
+        {
+            var focused = AutomationElement.FocusedElement;
+            var focusedType = focused?.Current.ControlType;
+            var focusedText = focused is null ? null : TryGetElementText(focused);
+
+            // Chromium/Electron：焦点落在整页文档上，读出来的是"页面正文"，不是输入框里的字。
+            // 这种情况必须改用"最近一次点击的位置"取元素——那里才是用户真正在打字的输入框。
+            AutomationElement? pointElement = null;
+            string? pointText = null;
+            var pointType = (ControlType?)null;
+            if (fallbackX != int.MinValue)
+            {
+                for (var attempt = 0; attempt < 3; attempt++)
+                {
+                    try
+                    {
+                        pointElement = AutomationElement.FromPoint(new System.Windows.Point(fallbackX, fallbackY));
+                        pointType = pointElement?.Current.ControlType;
+                        pointText = pointElement is null ? null : TryGetElementText(pointElement);
+                        if (!string.IsNullOrEmpty(pointText))
+                        {
+                            break;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log($"point#{attempt} 异常 {ex.GetType().Name}: {ex.Message}");
+                    }
+
+                    Thread.Sleep(80);
+                }
+            }
+
+            var pointIsField = pointType is not null
+                && (pointType == ControlType.Edit || pointType == ControlType.Text || pointType == ControlType.ComboBox);
+
+            // 页面文档 + 点击处确实是输入框 ⇒ 以输入框为准
+            if (focusedType == ControlType.Document && pointIsField && !string.IsNullOrEmpty(pointText))
+            {
+                isField = true;
+                return pointText;
+            }
+
+            if (!string.IsNullOrEmpty(focusedText))
+            {
+                isField = focusedType != ControlType.Document;
+                return focusedText;
+            }
+
+            if (!string.IsNullOrEmpty(pointText))
+            {
+                isField = pointIsField;
+                return pointText;
+            }
+
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Log("整体异常 " + ex.GetType().Name + ": " + ex.Message);
+            return null;
+        }
+    }
+
+    private static void Log(string message)
     {
         try
         {
-            var element = AutomationElement.FocusedElement;
-            return element is null ? null : TryGetElementText(element);
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_uia.log"),
+                $"{DateTimeOffset.Now:HH:mm:ss.fff} {message}\n");
+        }
+        catch (Exception)
+        {
+            // 诊断日志失败不影响功能
+        }
+    }
+
+    /// <summary>
+    /// 读光标附近的一段文字（默认向前 2000 字），而不是整篇文档。
+    /// Chromium 的文档动辄上万字，整篇读又慢又容易超时。
+    /// </summary>
+    private static string? ReadAroundCaret(TextPattern pattern)
+    {
+        try
+        {
+            var selection = pattern.GetSelection();
+            if (selection.Length > 0)
+            {
+                var range = selection[0].Clone();
+                try
+                {
+                    range.MoveEndpointByUnit(System.Windows.Automation.Text.TextPatternRangeEndpoint.Start,
+                        System.Windows.Automation.Text.TextUnit.Character, -2000);
+                }
+                catch (Exception)
+                {
+                    // 边界不允许移动时忽略
+                }
+
+                try
+                {
+                    range.MoveEndpointByUnit(System.Windows.Automation.Text.TextPatternRangeEndpoint.End,
+                        System.Windows.Automation.Text.TextUnit.Character, 200);
+                }
+                catch (Exception)
+                {
+                    // 同上
+                }
+
+                var text = range.GetText(-1);
+                if (!string.IsNullOrEmpty(text))
+                {
+                    return text;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // 选区读不到就退回整篇
+        }
+
+        try
+        {
+            return pattern.DocumentRange.GetText(-1);
         }
         catch (Exception)
         {
@@ -130,12 +258,13 @@ public sealed class UiAutomationService
     /// <summary>先试 ValuePattern（标准编辑框最快），再试 TextPattern（浏览器/Electron 走这条）。</summary>
     public static string? TryGetElementText(AutomationElement element)
     {
+        string? value = null;
         try
         {
             if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var valuePattern)
-                && valuePattern is ValuePattern value)
+                && valuePattern is ValuePattern current)
             {
-                return value.Current.Value;
+                value = current.Current.Value;
             }
         }
         catch (Exception)
@@ -143,12 +272,22 @@ public sealed class UiAutomationService
             // 控件不支持或不许读：继续试下一种
         }
 
+        // 注意：Chromium 里 ValuePattern 常常"支持但返回空串"，不能就此收工
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            return value;
+        }
+
         try
         {
             if (element.TryGetCurrentPattern(TextPattern.Pattern, out var textPattern)
                 && textPattern is TextPattern text)
             {
-                return text.DocumentRange.GetText(-1);
+                var read = ReadAroundCaret(text);
+                if (!string.IsNullOrEmpty(read))
+                {
+                    return read;
+                }
             }
         }
         catch (Exception)
@@ -156,7 +295,7 @@ public sealed class UiAutomationService
             // 同上
         }
 
-        return null;
+        return value;
     }
 
     /// <summary>
