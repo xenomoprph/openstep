@@ -65,6 +65,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     /// <summary>关窗流程是否已放过一次（用于"先保存、再真正关闭"的重入）。</summary>
     private bool _allowClose;
+
+    /// <summary>关窗保存是否已在进行中（防止保存期间再次点 X 而重复进入保存分支）。</summary>
+    private bool _closingSaveStarted;
     private readonly ScrollAggregator _scrollAggregator = new();
     private DispatcherTimer? _scrollFlushTimer;
     private int _lastScrollX;
@@ -1319,6 +1322,19 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _isPaused = false;
         await FinalizePendingTypingAsync();
         _recordingStatusTimer.Stop();
+
+        // 停止后彻底收尾：任何残留的定时器/捕获都可能在停止后继续操作界面或吃掉鼠标。
+        _typingTimer.Stop();
+        _scrollFlushTimer?.Stop();
+        _scrollAggregator.Reset();
+        _lastClickStep = null;
+        _skipNextRelease = false;
+        _gestureHadScroll = false;
+        if (System.Windows.Input.Mouse.Captured is not null)
+        {
+            System.Windows.Input.Mouse.Capture(null);
+        }
+
         StopHooks();
         HideRecordingTray();
         await RemoveTrailingStopNoiseStepAsync();
@@ -1956,6 +1972,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (!_allowClose && Steps.Count > 0)
         {
             e.Cancel = true;          // 必须在第一个 await 之前设置
+
+            if (_closingSaveStarted)
+            {
+                // 保存已在进行：继续拦着，等它完成后由那次流程调 Close()
+                return;
+            }
+
+            _closingSaveStarted = true;
             try
             {
                 await SaveSessionAsync(showMessage: false);
@@ -2290,6 +2314,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (_trayIcon is null)
         {
             return;
+        }
+
+        // 先关菜单再隐藏图标：托盘菜单是顶层弹出窗口，
+        // 若在它显示期间隐藏图标，菜单可能成为"孤儿窗口"继续拦截鼠标点击。
+        try
+        {
+            _trayIcon.ContextMenuStrip?.Close();
+        }
+        catch (Exception)
+        {
+            // 菜单关闭失败不影响隐藏
         }
 
         _trayIcon.Visible = false;

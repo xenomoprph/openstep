@@ -71,6 +71,8 @@ public sealed class GlobalMouseHook : IDisposable
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
+        var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+
         // 低级钩子回调**绝不能抛异常**：异常穿越系统回调边界会让进程 fail-fast 终止，
         // 且钩子链断裂后录制会静默失效。这里整体兜住，只记日志。
         try
@@ -126,6 +128,24 @@ public sealed class GlobalMouseHook : IDisposable
             catch (Exception)
             {
                 // 日志失败也不能让回调抛出
+            }
+        }
+
+        // 回调耗时埋点：系统对低级钩子有 LowLevelHooksTimeout（默认 5 秒），
+        // 超时会把钩子摘掉并挂起鼠标输入。这里记录慢回调，便于排查"鼠标整体失灵"。
+        var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - startedAt) * 1000.0
+                        / System.Diagnostics.Stopwatch.Frequency;
+        if (elapsedMs > 100)
+        {
+            try
+            {
+                System.IO.File.AppendAllText(
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_hook_slow.txt"),
+                    $"{DateTimeOffset.Now:O} 鼠标钩子回调耗时 {elapsedMs:0.0} ms（消息 {wParam}）\n");
+            }
+            catch (Exception)
+            {
+                // 日志失败不影响回调
             }
         }
 
