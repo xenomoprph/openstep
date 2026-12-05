@@ -48,6 +48,13 @@ public partial class SessionPickerWindow : Window, INotifyPropertyChanged
     /// <summary>false＝按录制完成时刻（默认，编辑不影响顺序）；true＝按最后修改时间。</summary>
     private bool _sortByUpdated;
 
+    /// <summary>直接开始一次全新录制（不经过主界面，避免多窗口并存）。</summary>
+    private async void StartNewRecording_Click(object sender, RoutedEventArgs e)
+    {
+        Close();
+        await _controller.StartNewRecordingFromPickerAsync();
+    }
+
     private async void ToggleSort_Click(object sender, RoutedEventArgs e)
     {
         _sortByUpdated = !_sortByUpdated;

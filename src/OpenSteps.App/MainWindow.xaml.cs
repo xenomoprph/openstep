@@ -702,7 +702,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _keyboardHook.Start();
 
             ShowRecordingTray();
-            Hide();
+            if (!_mainWindowClosed)
+            {
+                Hide();
+            }
         }
         catch (Exception ex)
         {
@@ -828,11 +831,36 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// - 有移动或滚轮 → 改写按下段为「拖拽·按下」，并补一条「松开」段
     /// 移动判定只比较起点与终点距离，不监听移动事件（避免高频事件影响性能）。
     /// </summary>
+    /// <summary>
+    /// 左键松开：**只做轻量投递，实际定型在界面线程执行**。
+    ///
+    /// 关键教训：低级鼠标钩子回调必须立即返回（系统有 LowLevelHooksTimeout）。
+    /// 原先这里同步调用 RefreshStepViews()（编辑器 Items.Refresh()），
+    /// 列表一大就阻塞数百毫秒 ⇒ 系统挂起所有鼠标输入，表现为
+    /// 「所有程序的点击/拖动全失效，但快捷键正常，点一下任务栏才恢复」。
+    /// </summary>
     private void MouseHook_LeftButtonReleased(object? sender, (int X, int Y) e)
     {
         if (!_isRecording || _isPaused || _skipNextRelease)
         {
             _skipNextRelease = false;
+            return;
+        }
+
+        var x = e.X;
+        var y = e.Y;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => ApplyGestureOnRelease(x, y)));
+    }
+
+    /// <summary>
+    /// 给本次手势定型（在界面线程执行）：
+    /// 无中间动作 + 短（&lt;0.4 秒）→ 保持「点击」；+ 长 → 改写为「按住 X 秒」；
+    /// 有移动或滚轮 → 改写按下段为「拖拽·按下」并补一条「松开」段。
+    /// </summary>
+    private void ApplyGestureOnRelease(int x, int y)
+    {
+        if (!_isRecording || _isPaused)
+        {
             return;
         }
 
@@ -850,8 +878,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         var durationMs = (int)(DateTime.UtcNow - _clickDownAt).TotalMilliseconds;
-        var moved = Math.Abs(e.X - _clickDownX) > GestureMoveThresholdPx
-                    || Math.Abs(e.Y - _clickDownY) > GestureMoveThresholdPx;
+        var moved = Math.Abs(x - _clickDownX) > GestureMoveThresholdPx
+                    || Math.Abs(y - _clickDownY) > GestureMoveThresholdPx;
 
         if (_gestureHadScroll || moved)
         {
@@ -865,7 +893,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             var mods = step.Modifiers;
             _ = Dispatcher.InvokeAsync(async () =>
             {
-                await CaptureStepAsync(e.X, e.Y, null, StepActionType.DragEnd, "Left", 1, null,
+                await CaptureStepAsync(x, y, null, StepActionType.DragEnd, "Left", 1, null,
                     mods is null ? null : st => st.Modifiers = mods);
                 await SaveSessionAsync(showMessage: false);
             });
@@ -1837,15 +1865,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         await SaveSessionAsync(showMessage: false);
         _editorWindow?.Hide();
 
-        // 主窗口可能已被用户点 X 关闭。WPF 里关闭后的窗口不能再 Show（会抛异常，
-        // 表现为「返回录制存档」按钮毫无反应、托盘也无响应）——此时只显示存档界面即可。
-        if (!_mainWindowClosed)
-        {
-            Show();
-            Activate();
-            RefreshRecordingStatus();
-        }
-
+        // 不再拉起主界面：多窗口并存曾导致界面错乱与钩子异常。
+        // 存档界面自带「全新录制」入口，用户想继续录制可以从那里直接开始。
         await ShowSessionPickerAsync();
     }
 
@@ -1854,11 +1875,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         await SaveSessionAsync(showMessage: false);
         _editorWindow?.Hide();
         ResetSession();
-        if (!_mainWindowClosed)
-        {
-            Show();
-            Activate();
-        }
+        // 同上：不拉起主界面（唯一窗口原则）
+
         RefreshRecordingStatus();
     }
 
@@ -1883,6 +1901,21 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     /// <summary>从步骤查看界面发起"全新录制"：先保存当前会话，再新建会话并开始录制。</summary>
+    /// <summary>
+    /// 从「录制存档」界面直接开始一次全新录制（唯一窗口原则：不拉起主界面，
+    /// 录制本身靠托盘提示，结束后自动弹出步骤查看器）。
+    /// </summary>
+    internal async Task StartNewRecordingFromPickerAsync()
+    {
+        if (Steps.Count > 0)
+        {
+            await SaveSessionAsync(showMessage: false);
+        }
+
+        ResetSession();
+        await StartRecordingAsync();
+    }
+
     internal async Task StartNewRecordingFromEditorAsync()
     {
         if (Steps.Count > 0)

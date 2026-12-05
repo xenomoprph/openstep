@@ -33,10 +33,9 @@ public sealed class StepTitleGenerator
         {
             var dir = ScrollAggregator.DescribeDirection(step.ScrollDirection);
             var ticks = Math.Max(1, step.ScrollTicks);
-            var onWhat = Shorten(step.ElementName) ?? Clean(step.WindowTitle);
-            return string.IsNullOrWhiteSpace(onWhat)
-                ? new StepTitleResult($"{dir}滚动 {ticks} 格", "滚轮 · 无目标名")
-                : new StepTitleResult($"{dir}滚动 {ticks} 格（在“{onWhat}”上）", "滚轮 · 目标名");
+            // 滚动不再附带"在某某上"：滚动目标名在不同应用里极不可靠
+            // （浏览器只给到标签页、自绘控件给单字），加了反而误导。
+            return new StepTitleResult($"{dir}滚动 {ticks} 格", "滚轮");
         }
 
         if (step.ActionType == StepActionType.DragStart)
