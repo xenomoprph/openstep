@@ -1981,6 +1981,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             try
             {
                 Show();
+                // 必须刷新状态：主界面可能还停留在上次录制的 UI 上
+                //（实测：0 步记录返回时，开始按钮显示成"暂停 + 停止"）。
+                // 无论有没有记录，这里都走同一条路径，不因 Steps.Count 分叉。
+                RefreshRecordingStatus();
             }
             catch (InvalidOperationException)
             {
