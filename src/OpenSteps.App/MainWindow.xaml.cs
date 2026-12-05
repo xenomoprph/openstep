@@ -66,6 +66,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>关窗流程是否已放过一次（用于"先保存、再真正关闭"的重入）。</summary>
     private bool _allowClose;
 
+    /// <summary>程序内部正在从查看器切到存档（此时关查看器不算用户退出）。</summary>
+    private bool _switchingToPicker;
+
     /// <summary>关窗保存是否已在进行中（防止保存期间再次点 X 而重复进入保存分支）。</summary>
     private bool _closingSaveStarted;
 
@@ -1953,8 +1956,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         await SaveSessionAsync(showMessage: false);
 
-        // 关闭查看器（不是隐藏）：用户要求"返回存档后查看器本身也应关闭"，
-        // 避免它在后面残留、与新会话的状态混在一起。
+        // 关闭查看器（不是隐藏），但必须标记为"内部导航"：
+        // 否则 EditorWindowClosed 会误判成用户退出而关掉主窗口，
+        // 接着 Show() 主窗口就会抛异常（实测：只出现存档、主界面消失）。
+        _switchingToPicker = true;
         try
         {
             _editorWindow?.Close();
@@ -1963,13 +1968,25 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             // 关闭失败不阻塞返回
         }
+        finally
+        {
+            _switchingToPicker = false;
+        }
 
         // 恢复主界面：存档界面替代不了主界面里的「截图方式选择」与「单步截取」。
         // 注意顺序（K32）：先显示主界面、再显示存档并只 Activate 一次，
         // 不要再出现"激活 A 再激活 B"的连续前台切换。
         if (!_mainWindowClosed)
         {
-            Show();
+            try
+            {
+                Show();
+            }
+            catch (InvalidOperationException)
+            {
+                // 窗口在这一瞬间被关掉了：主界面回不来不是致命问题，存档照常打开
+                _mainWindowClosed = true;
+            }
         }
 
         await ShowSessionPickerAsync();
@@ -2255,9 +2272,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         // 只有"用户主动关掉查看器"才顺带结束程序。
-        // 录制流程里也会关查看器（收起界面），那不是用户想退出，
-        // 若在这里 Close() 主窗口，会把整个程序关掉、停止后也弹不出查看器。
-        if (!_isRecording && !_recordingTransition)
+        // 以下情况关查看器都**不是**用户想退出：
+        //   • 录制流程收起界面（_recordingTransition）
+        //   • 从查看器切到存档（_switchingToPicker）——此处若关掉主窗口，
+        //     紧接着的 Show() 会抛「关闭窗口后无法 Show」，表现为"只出现存档、主界面没回来"
+        if (!_isRecording && !_recordingTransition && !_switchingToPicker)
         {
             Close();
         }

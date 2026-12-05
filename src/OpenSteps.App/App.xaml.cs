@@ -155,6 +155,38 @@ public partial class App : System.Windows.Application
                 args.Exception.ToString() + "\n\n");
             args.Handled = true;
         };
+        // 进程级兜底：UI 线程之外的异常不会被 DispatcherUnhandledException 捕获，
+        // 那种情况表现为"直接闪退且没有任何日志"。这里把现场写下来。
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            try
+            {
+                System.IO.File.AppendAllText(
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_fatal.txt"),
+                    $"{DateTimeOffset.Now:O} 进程级未处理异常：\n{args.ExceptionObject}\n\n");
+            }
+            catch (Exception)
+            {
+                // 连日志都写不了就没办法了
+            }
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            try
+            {
+                System.IO.File.AppendAllText(
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_fatal.txt"),
+                    $"{DateTimeOffset.Now:O} 未观测的任务异常：\n{args.Exception}\n\n");
+            }
+            catch (Exception)
+            {
+                // 同上
+            }
+
+            args.SetObserved();
+        };
+
         base.OnStartup(e);
     }
 

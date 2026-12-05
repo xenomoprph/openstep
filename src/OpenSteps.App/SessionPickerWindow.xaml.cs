@@ -61,7 +61,8 @@ public partial class SessionPickerWindow : Window, INotifyPropertyChanged
     /// <summary>直接开始一次全新录制（不经过主界面，避免多窗口并存）。</summary>
     private async void StartNewRecording_Click(object sender, RoutedEventArgs e)
     {
-        Close();
+        // 不要在这里 Close()：启动内核会统一关闭所有窗口，
+        // 自己先关会造成"关两次"+ 回调里刷新已销毁窗口（实测这一路径会闪退）。
         await _controller.StartNewRecordingFromPickerAsync();
     }
 
