@@ -60,7 +60,7 @@ public sealed class SessionStore : ISessionStorageService
 
     public async Task<RecordingSession?> LoadLatestAsync(CancellationToken cancellationToken = default)
     {
-        var sessions = await ListSessionsAsync(cancellationToken);
+        var sessions = await ListSessionsAsync(cancellationToken: cancellationToken);
         var latest = sessions.FirstOrDefault();
         return latest is null ? null : await LoadSessionAsync(latest.Id, cancellationToken);
     }
@@ -95,7 +95,11 @@ public sealed class SessionStore : ISessionStorageService
         }
     }
 
-    public async Task<IReadOnlyList<SessionSummary>> ListSessionsAsync(CancellationToken cancellationToken = default)
+    /// <param name="sortByUpdated">
+    /// true＝按"最后修改时间"排序（最近编辑的在最前）；
+    /// false＝按"录制完成时刻"排序（编辑不会打乱录制先后顺序，默认）。
+    /// </param>
+    public async Task<IReadOnlyList<SessionSummary>> ListSessionsAsync(bool sortByUpdated = false, CancellationToken cancellationToken = default)
     {
         if (!Directory.Exists(RootDirectory))
         {
@@ -118,12 +122,17 @@ public sealed class SessionStore : ISessionStorageService
                 Title = session.Title,
                 CreatedAt = session.CreatedAt,
                 UpdatedAt = session.UpdatedAt,
+                CompletedAt = session.CompletedAt,
                 StepCount = session.Steps.Count,
                 ThumbnailPath = session.Steps.Select(step => step.EffectiveScreenshotPath).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path))
             });
         }
 
-        return summaries.OrderByDescending(summary => summary.UpdatedAt).ToList();
+        // 默认按「录制完成时刻」排序（旧会话回落创建时刻）：编辑步骤会刷新 UpdatedAt，
+        // 若按它排序，改一次步骤就让这条跳到最前 —— 顺序不再代表录制先后。
+        return sortByUpdated
+            ? summaries.OrderByDescending(summary => summary.UpdatedAt).ToList()
+            : summaries.OrderByDescending(summary => summary.CompletedAt ?? summary.CreatedAt).ToList();
     }
 
     public Task DeleteSessionAsync(Guid sessionId, CancellationToken cancellationToken = default)

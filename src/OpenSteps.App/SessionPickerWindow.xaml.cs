@@ -45,10 +45,20 @@ public partial class SessionPickerWindow : Window, INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    /// <summary>false＝按录制完成时刻（默认，编辑不影响顺序）；true＝按最后修改时间。</summary>
+    private bool _sortByUpdated;
+
+    private async void ToggleSort_Click(object sender, RoutedEventArgs e)
+    {
+        _sortByUpdated = !_sortByUpdated;
+        SortModeText.Text = _sortByUpdated ? "按修改时间" : "按录制时间";
+        await RefreshSessionsAsync();
+    }
+
     public async Task RefreshSessionsAsync()
     {
         Sessions.Clear();
-        foreach (var session in await _controller.ListSavedSessionsAsync())
+        foreach (var session in await _controller.ListSavedSessionsAsync(_sortByUpdated))
         {
             Sessions.Add(session);
         }

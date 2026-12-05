@@ -8,7 +8,7 @@ public interface ISessionStorageService
 
     Task<RecordingSession?> LoadSessionAsync(Guid sessionId, CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<SessionSummary>> ListSessionsAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<SessionSummary>> ListSessionsAsync(bool sortByUpdated = false, CancellationToken cancellationToken = default);
 
     Task DeleteSessionAsync(Guid sessionId, CancellationToken cancellationToken = default);
 

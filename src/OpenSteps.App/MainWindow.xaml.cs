@@ -1204,6 +1204,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         HideRecordingTray();
         await RemoveTrailingStopNoiseStepAsync();
 
+        // 记录"录制完成时刻"：存档列表按它排序，之后编辑步骤不会打乱顺序。
+        _session.CompletedAt = DateTimeOffset.Now;
+
         ShowSessionEditor();
         await SaveSessionAsync(showMessage: false);
     }
@@ -1278,9 +1281,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
-    internal async Task<IReadOnlyList<SessionSummary>> ListSavedSessionsAsync()
+    internal async Task<IReadOnlyList<SessionSummary>> ListSavedSessionsAsync(bool sortByUpdated = false)
     {
-        return await _sessionStore.ListSessionsAsync();
+        return await _sessionStore.ListSessionsAsync(sortByUpdated);
     }
 
     internal async Task OpenSavedSessionAsync(Guid sessionId)
