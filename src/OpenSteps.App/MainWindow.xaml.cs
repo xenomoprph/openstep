@@ -80,6 +80,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             PositionControllerBottomCenter();
             await LoadSettingsAsync();
             StartHotkeyHook();
+            CleanupOrphanSessionDirectories();
         };
         _typingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
         _typingTimer.Tick += async (_, _) => await FinalizePendingTypingAsync();
@@ -259,6 +260,34 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     /// <summary>启动常驻快捷键监听。未录制时也能触发，窗口隐藏后依然有效。</summary>
+    /// <summary>
+    /// 启动时清理"孤儿会话目录"：没有 session.json 且没有任何截图的空壳目录。
+    ///
+    /// 目录现在是**惰性创建**的（首次截图/保存才建），所以正常使用不会再产生空目录；
+    /// 这里兜底两类历史遗留：早期版本"启动即建目录"的残留、以及异常中断留下的空壳。
+    /// 判据保守——只要目录里有清单或任意一张图就一律保留；删除清单写日志留痕。
+    /// </summary>
+    private void CleanupOrphanSessionDirectories()
+    {
+        try
+        {
+            var removed = _sessionStore.CleanOrphanDirectories();
+            if (removed.Count == 0)
+            {
+                return;
+            }
+
+            var logPath = Path.Combine(Path.GetTempPath(), "opensteps_orphan_cleanup.log");
+            var lines = new List<string> { $"{DateTimeOffset.Now:O} 清理 {removed.Count} 个空会话目录：" };
+            lines.AddRange(removed);
+            File.AppendAllText(logPath, string.Join(Environment.NewLine, lines) + Environment.NewLine + Environment.NewLine);
+        }
+        catch (Exception)
+        {
+            // 清理失败不影响启动
+        }
+    }
+
     private void StartHotkeyHook()
     {
         if (_hotkeyHook is not null)

@@ -135,6 +135,59 @@ public sealed class SessionStore : ISessionStorageService
             : summaries.OrderByDescending(summary => summary.CompletedAt ?? summary.CreatedAt).ToList();
     }
 
+
+    /// <summary>
+    /// 清理"孤儿目录"：**既没有 session.json、images 里也没有任何文件**的会话目录。
+    ///
+    /// 为什么需要：目录是惰性创建的（截图/保存时才建），但异常中断、早期版本的"启动即建目录"
+    /// 都会留下空壳目录。这类目录不承载任何内容，删掉零风险；只要目录里有 session.json
+    /// 或任何一张图，就**一律不动**。
+    ///
+    /// @param dryRun true 时只列出待清理目录，不实际删除（用于首次确认）。
+    /// @returns 被删除（或 dryRun 时被列出）的目录路径。
+    /// </summary>
+    public IReadOnlyList<string> CleanOrphanDirectories(bool dryRun = false)
+    {
+        var removed = new List<string>();
+        if (!Directory.Exists(RootDirectory))
+        {
+            return removed;
+        }
+
+        foreach (var directory in Directory.EnumerateDirectories(RootDirectory))
+        {
+            try
+            {
+                var hasSessionFile = File.Exists(Path.Combine(directory, "session.json"));
+                if (hasSessionFile)
+                {
+                    continue;
+                }
+
+                var imagesDirectory = Path.Combine(directory, "images");
+                var hasImages = Directory.Exists(imagesDirectory)
+                    && Directory.EnumerateFiles(imagesDirectory, "*", SearchOption.AllDirectories).Any();
+                if (hasImages)
+                {
+                    continue;
+                }
+
+                if (!dryRun)
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+
+                removed.Add(directory);
+            }
+            catch (Exception)
+            {
+                // 单个目录删不掉（被占用等）不影响其他目录与主流程
+            }
+        }
+
+        return removed;
+    }
+
     public Task DeleteSessionAsync(Guid sessionId, CancellationToken cancellationToken = default)
     {
         var directory = GetSessionDirectory(sessionId);
