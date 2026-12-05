@@ -30,6 +30,7 @@ public sealed class RecordedStep
 
     public List<RedactionRegion> Redactions { get; set; } = [];
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool HasRedactions => Redactions.Count > 0;
 
     [JsonIgnore]
@@ -136,6 +137,7 @@ public sealed class RecordedStep
     public string GeneratedTitle { get; set; } = "点击";
 
     /// <summary>界面徽章上显示的中文动作名。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public string ActionLabel => OpenSteps.Core.Services.StepTitleGenerator.GetActionName(ActionType);
 
     public string? UserTitle { get; set; }
@@ -194,8 +196,10 @@ public sealed class RecordedStep
 
     public bool TypedCharactersStored { get; set; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public string DisplayTitle => string.IsNullOrWhiteSpace(UserTitle) ? GeneratedTitle : UserTitle!;
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public string MetadataSummary
     {
         get

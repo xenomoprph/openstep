@@ -26,6 +26,12 @@ public static class ThumbnailLoader
 
     public static string? GetPath(DependencyObject element) => (string?)element.GetValue(PathProperty);
 
+    /// <summary>
+    /// 后台解码并发上限：200 步的会话首次打开若同时起 200 个解码任务，
+    /// 会瞬时占满线程池并拖慢首屏。
+    /// </summary>
+    private static readonly SemaphoreSlim DecodeSlots = new(4, 4);
+
     private static void OnPathChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is not System.Windows.Controls.Image image)
@@ -48,9 +54,18 @@ public static class ThumbnailLoader
             return;
         }
 
-        Task.Run(() =>
+        Task.Run(async () =>
         {
-            var bitmap = FileImageConverter.LoadScaledForBackground(path);
+            await DecodeSlots.WaitAsync();
+            System.Windows.Media.Imaging.BitmapImage? bitmap;
+            try
+            {
+                bitmap = FileImageConverter.LoadScaledForBackground(path);
+            }
+            finally
+            {
+                DecodeSlots.Release();
+            }
             if (bitmap is null)
             {
                 return;

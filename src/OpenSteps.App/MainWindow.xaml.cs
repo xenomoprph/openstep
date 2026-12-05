@@ -62,6 +62,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     /// <summary>主窗口是否已被关闭。关闭后的 WPF 窗口**永远不能再 Show**（会抛异常）。</summary>
     private bool _mainWindowClosed;
+
+    /// <summary>关窗流程是否已放过一次（用于"先保存、再真正关闭"的重入）。</summary>
+    private bool _allowClose;
     private readonly ScrollAggregator _scrollAggregator = new();
     private DispatcherTimer? _scrollFlushTimer;
     private int _lastScrollX;
@@ -477,15 +480,24 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         void Walk(System.Windows.DependencyObject node)
         {
-            var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);
-            for (var i = 0; i < count; i++)
+            // 与 GetParent 同源的坑：对内容元素/非 Visual 调用视觉树 API 会抛
+            // 「不是 Visual 或 Visual3D」，曾导致整个程序退出。
+            try
             {
-                var child = System.Windows.Media.VisualTreeHelper.GetChild(node, i);
-                if (child is System.Windows.FrameworkElement fe)
+                var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);
+                for (var i = 0; i < count; i++)
                 {
-                    System.Windows.Controls.ToolTipService.SetIsEnabled(fe, false);
+                    var child = System.Windows.Media.VisualTreeHelper.GetChild(node, i);
+                    if (child is System.Windows.FrameworkElement fe)
+                    {
+                        System.Windows.Controls.ToolTipService.SetIsEnabled(fe, false);
+                    }
+                    Walk(child);
                 }
-                Walk(child);
+            }
+            catch (Exception)
+            {
+                // 该节点不可遍历就跳过，不影响其他节点
             }
         }
         Walk(this);
@@ -1068,6 +1080,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         await FinalizePendingTypingAsync();
+
+        // 录制的开始/停止热键本身不该入册：它只是操作本程序的开关，
+        // 却被键盘钩子当成普通按键记了一步（实测每次用 F9 停止都会多一条「按下 F9」）。
+        var hotkey = _settings.Hotkey;
+        if (!string.IsNullOrWhiteSpace(hotkey)
+            && (string.Equals(input.KeyName, hotkey, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(input.ShortcutName, hotkey, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
         var actionType = input.Kind == KeyboardInputKind.Shortcut ? StepActionType.Shortcut : StepActionType.SpecialKey;
         var step = CreateKeyboardActionStep(actionType, input.KeyName, input.ShortcutName);
         Steps.Add(step);
@@ -1894,6 +1917,28 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
+        // 先把关闭拦下来，等保存真正写完再关。
+        // 原先的 async void 直接 await 保存：await 一让出控制权，窗口就关闭、进程就退出，
+        // 保存可能只写了个开头（配合非原子写会直接损坏存档）。
+        if (!_allowClose && Steps.Count > 0)
+        {
+            e.Cancel = true;          // 必须在第一个 await 之前设置
+            try
+            {
+                await SaveSessionAsync(showMessage: false);
+            }
+            catch (Exception)
+            {
+                // 保存失败也要能关闭，不能把用户锁在程序里
+            }
+            finally
+            {
+                _allowClose = true;
+                Close();              // 重新触发 Closing，这次会放行
+            }
+            return;
+        }
+
         _mainWindowClosed = true;
         try
         {

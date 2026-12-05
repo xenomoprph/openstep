@@ -14,6 +14,13 @@ public sealed class SessionStore : ISessionStorageService
 
     public string RootDirectory { get; }
 
+    /// <summary>
+    /// 写入串行化：自动保存与手动保存可能并发触发，
+    /// 两个 SaveAsync 同时写同一个 .tmp 会互相踩踏（实测：并发保存时读取会拿到 null）。
+    /// 保存频率低，串行化的代价可忽略。
+    /// </summary>
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+
     public SessionStore(string? rootDirectory = null)
     {
         RootDirectory = rootDirectory ?? Path.Combine(
@@ -28,6 +35,19 @@ public sealed class SessionStore : ISessionStorageService
     }
 
     public async Task<string> SaveAsync(RecordingSession session, CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            return await SaveCoreAsync(session, cancellationToken);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    private async Task<string> SaveCoreAsync(RecordingSession session, CancellationToken cancellationToken)
     {
         var sessionDirectory = GetSessionDirectory(session.Id);
         var imagesDirectory = Path.Combine(sessionDirectory, "images");
@@ -47,9 +67,38 @@ public sealed class SessionStore : ISessionStorageService
             PersistStepImage(step, imagesDirectory, edited: true);
         }
 
+        // 原子写：先写临时文件，成功后再整体替换。
+        // 直接用 File.Create 会**立刻把旧文件截断成 0 字节**——一旦序列化中途失败/进程被杀，
+        // 就留下半截 JSON，读取时判定损坏 ⇒ 会话从存档里消失且原件已被覆盖，无法恢复。
         var jsonPath = GetSessionJsonPath(session.Id);
-        await using var stream = File.Create(jsonPath);
-        await JsonSerializer.SerializeAsync(stream, session, JsonOptions, cancellationToken);
+        var tempPath = jsonPath + ".tmp";
+
+        try
+        {
+            await using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                await JsonSerializer.SerializeAsync(stream, session, JsonOptions, cancellationToken);
+                await stream.FlushAsync(cancellationToken);
+            }
+
+            // 同卷 Move(overwrite) 是原子替换：要么还是旧内容，要么完整换成新内容。
+            File.Move(tempPath, jsonPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                try
+                {
+                    File.Delete(tempPath);
+                }
+                catch (Exception)
+                {
+                    // 残留临时文件不影响正确性，下次保存会覆盖
+                }
+            }
+        }
+
         return jsonPath;
     }
 
@@ -93,6 +142,12 @@ public sealed class SessionStore : ISessionStorageService
         {
             return null;
         }
+        catch (Exception)
+        {
+            // 兜底：路径非法字符（ArgumentException）、权限不足、UIA 残留字段异常等
+            // 都会让"一条坏档"变成"整个列表加载失败"，这里统一降级为"跳过这条"。
+            return null;
+        }
     }
 
     /// <param name="sortByUpdated">
@@ -110,7 +165,20 @@ public sealed class SessionStore : ISessionStorageService
         foreach (var sessionJson in Directory.EnumerateFiles(RootDirectory, "session.json", SearchOption.AllDirectories))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var session = await LoadAsync(sessionJson, cancellationToken);
+            RecordingSession? session;
+            try
+            {
+                session = await LoadAsync(sessionJson, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                continue;   // 单条坏档不得连坐整个存档列表
+            }
+
             if (session is null)
             {
                 continue;

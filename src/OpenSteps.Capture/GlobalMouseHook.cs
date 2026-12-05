@@ -71,6 +71,10 @@ public sealed class GlobalMouseHook : IDisposable
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
+        // 低级钩子回调**绝不能抛异常**：异常穿越系统回调边界会让进程 fail-fast 终止，
+        // 且钩子链断裂后录制会静默失效。这里整体兜住，只记日志。
+        try
+        {
         if (nCode >= 0 && (wParam == NativeMethods.WM_MOUSEWHEEL || wParam == NativeMethods.WM_MOUSEHWHEEL))
         {
             var scrollData = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
@@ -110,12 +114,28 @@ public sealed class GlobalMouseHook : IDisposable
             }
         }
 
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                System.IO.File.AppendAllText(
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opensteps_hook_error.txt"),
+                    $"{DateTimeOffset.Now:O} 鼠标钩子回调异常：{ex}\n\n");
+            }
+            catch (Exception)
+            {
+                // 日志失败也不能让回调抛出
+            }
+        }
+
         return NativeMethods.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
     }
 
     private void HandleLeftClick(int x, int y)
     {
         ClickCapturedEventArgs? doubleClick = null;
+        ClickCapturedEventArgs? superseded = null;
         lock (_clickSync)
         {
             var now = DateTimeOffset.Now;
@@ -135,10 +155,25 @@ public sealed class GlobalMouseHook : IDisposable
             }
             else
             {
-                _pendingLeftClickTimer?.Dispose();
+                // 先派发上一条待定点击再记新的。
+                // 原逻辑直接覆盖 _pendingLeftClick：500 毫秒内点两个相距较远的位置时，
+                // 前一次点击既不派发也不清空 ⇒ **永久丢失一步**。
+                if (_pendingLeftClick is { } supersededPending)
+                {
+                    // 旧的待定点击不再等待双击判定：直接定型为单击，出锁后派发
+                    superseded = new ClickCapturedEventArgs(
+                        supersededPending.X, supersededPending.Y, StepActionType.Click, "Left",
+                        modifiers: supersededPending.Modifiers);
+                }
+
                 _pendingLeftClick = new PendingLeftClick(x, y, now, ReadModifiers());
                 _pendingLeftClickTimer = new System.Threading.Timer(_ => FlushPendingLeftClick(), null, _doubleClickTime, Timeout.InfiniteTimeSpan);
             }
+        }
+
+        if (superseded is not null)
+        {
+            ClickCaptured?.Invoke(this, superseded);
         }
 
         if (doubleClick is not null)
@@ -150,8 +185,11 @@ public sealed class GlobalMouseHook : IDisposable
     private bool IsDoubleClick(PendingLeftClick pending, int x, int y, DateTimeOffset now)
     {
         return now - pending.Timestamp <= _doubleClickTime
-            && Math.Abs(x - pending.X) <= _doubleClickWidth
-            && Math.Abs(y - pending.Y) <= _doubleClickHeight;
+            // 系统度量 SM_CXDOUBLECLK 是「以第一次点击为中心、宽度为该值」的矩形，
+            // 单边只允许一半。原实现直接拿全宽当单边容差，判定窗口宽了一倍，
+            // 会把两个相距 3-4 像素的小控件误合并成双击。
+            && Math.Abs(x - pending.X) <= Math.Max(2, _doubleClickWidth / 2)
+            && Math.Abs(y - pending.Y) <= Math.Max(2, _doubleClickHeight / 2);
     }
 
     private void FlushPendingLeftClick()

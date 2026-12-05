@@ -172,7 +172,39 @@ public sealed class StepTitleGenerator
         return cleaned[..MaxNameLength] + "…";
     }
 
+    /// <summary>
+    /// 名称净化：去掉控制字符（换行会把 Markdown 标题断成两行）、
+    /// 并把「纯符号名」（×、…、▾、···）判为无意义——它们进标题会生成「点击“××”」这种零信息文案。
+    /// </summary>
+    private static string? CleanValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var builder = new System.Text.StringBuilder(value.Length);
+        foreach (var ch in value)
+        {
+            builder.Append(char.IsControl(ch) ? ' ' : ch);
+        }
+
+        var cleaned = builder.ToString().Trim();
+        if (cleaned.Length == 0)
+        {
+            return null;
+        }
+
+        // 纯符号（没有字母、数字或汉字）⇒ 没有可读信息
+        return cleaned.Any(char.IsLetterOrDigit) ? cleaned : null;
+    }
+
     private static string? Clean(string? value)
+    {
+        return CleanValue(value);
+    }
+
+    private static string? CleanLegacy(string? value)
     {
         return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }

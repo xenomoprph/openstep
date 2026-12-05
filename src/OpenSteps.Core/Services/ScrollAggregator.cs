@@ -10,7 +10,7 @@ public sealed record ScrollSummary(string Direction, int Ticks);
 /// 若逐条记录，滚一下鼠标就会生成几十个步骤 ⇒ 必须在「静默窗口」（约 0.6 秒无新事件）
 /// 结束时把这一串合并成**一条**记录。
 ///
-/// 同时存在的水平与垂直滚动：以垂直为主（记录方向与格数），水平仅作补充。
+/// 同时存在的水平与垂直滚动：取**累计绝对值较大**的那个方向作为主方向（另一个方向的信息不保留）。
 /// 正累计与负累计相互抵消后为 0 ⇒ 视为没有有效滚动，返回 null（不生成步骤）。
 /// </summary>
 public sealed class ScrollAggregator
@@ -31,13 +31,14 @@ public sealed class ScrollAggregator
             return;
         }
 
+        // 饱和累加：极端输入下有符号整型溢出会让 Math.Abs 抛 OverflowException
         if (horizontal)
         {
-            _horizontal += delta;
+            _horizontal = Math.Clamp(_horizontal + delta, -120_000, 120_000);
         }
         else
         {
-            _vertical += delta;
+            _vertical = Math.Clamp(_vertical + delta, -120_000, 120_000);
         }
     }
 

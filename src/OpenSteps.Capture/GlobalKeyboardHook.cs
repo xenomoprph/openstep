@@ -50,12 +50,17 @@ public sealed class GlobalKeyboardHook : IDisposable
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0
-            && (wParam == NativeMethods.WM_KEYDOWN || wParam == NativeMethods.WM_SYSKEYDOWN)
-            && !_shouldIgnoreKeyboard())
+        if (nCode >= 0 && (wParam == NativeMethods.WM_KEYDOWN || wParam == NativeMethods.WM_SYSKEYDOWN))
         {
             try
             {
+                // 忽略判断要放在 try 内：它会访问窗口句柄，窗口状态异常时可能抛异常，
+                // 而这个异常若发生在 try 之外会直接穿出回调导致进程终止。
+                if (_shouldIgnoreKeyboard())
+                {
+                    return NativeMethods.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+                }
+
                 var data = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
                 var captured = ClassifyKey((int)data.VkCode);
                 if (captured is not null)
