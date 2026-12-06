@@ -105,7 +105,7 @@ dotnet publish src/OpenSteps.App/OpenSteps.App.csproj \
   -o ./publish-single
 ```
 
-产物 `publish-single/OpenSteps.App.exe` 即发布用的 `步骤记录器-中文版.exe`。测试 90 项全绿。
+产物 `publish-single/OpenSteps.App.exe` 即发布用的 `步骤记录器-中文版.exe`。测试 136 项全绿。
 
 ---
 
