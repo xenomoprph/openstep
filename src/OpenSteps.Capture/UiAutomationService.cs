@@ -128,6 +128,18 @@ public sealed class UiAutomationService
             var focusedType = focused?.Current.ControlType;
             var focusedText = focused is null ? null : TryGetElementText(focused);
 
+            // Chromium/Electron 默认不建无障碍树：焦点元素只会是"整页文档"或读不出文字。
+            // 先发一次 WM_GETOBJECT 唤醒（＝屏幕阅读器启动时做的事），等它重建后再读一次。
+            if (focusedType is null || focusedType == ControlType.Document || string.IsNullOrEmpty(focusedText))
+            {
+                WakeUpAccessibility(GetForegroundWindow());
+                Thread.Sleep(250);
+                focused = AutomationElement.FocusedElement;
+                focusedType = focused?.Current.ControlType;
+                focusedText = focused is null ? null : TryGetElementText(focused);
+                Log("唤醒无障碍后重读：type=" + (focusedType?.ProgrammaticName ?? "null") + " len=" + (focusedText?.Length ?? -1));
+            }
+
             // Chromium/Electron：焦点落在整页文档上，读出来的是"页面正文"，不是输入框里的字。
             // 这种情况必须改用"最近一次点击的位置"取元素——那里才是用户真正在打字的输入框。
             AutomationElement? pointElement = null;
@@ -184,6 +196,60 @@ public sealed class UiAutomationService
         {
             Log("整体异常 " + ex.GetType().Name + ": " + ex.Message);
             return null;
+        }
+    }
+
+    private const uint WM_GETOBJECT = 0x003D;
+    private const uint SMTO_ABORTIFHUNG = 0x0002;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string? className, string? windowTitle);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+
+    /// <summary>
+    /// 唤醒目标应用的无障碍树。
+    ///
+    /// Chromium/Electron（浏览器、WorkBuddy）收到 WM_GETOBJECT 才会把内部控件（含输入框）暴露出来；
+    /// 不发这个请求，焦点永远只是"整页文档"，读不到输入框里的字。屏幕阅读器启动时做的就是这件事。
+    /// 只发请求、不改系统设置、不弹窗；超时 200ms，目标无响应也不会拖住录制。
+    /// </summary>
+    public static void WakeUpAccessibility(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var clientObject = new IntPtr(unchecked((int)0xFFFFFFFC));   // OBJID_CLIENT
+        var uiaRoot = new IntPtr(-25);                                // UiaRootObjectId
+
+        Send(hwnd, clientObject, uiaRoot);
+        Send(hwnd, clientObject, IntPtr.Zero);
+
+        // Chromium 真正的渲染窗口是子窗口，顶层窗口上发请求有时只唤醒外壳
+        var render = FindWindowEx(hwnd, IntPtr.Zero, "Chrome_RenderWidgetHostHWND", null);
+        if (render != IntPtr.Zero)
+        {
+            Send(render, clientObject, uiaRoot);
+            Send(render, clientObject, IntPtr.Zero);
+        }
+    }
+
+    private static void Send(IntPtr hwnd, IntPtr objId, IntPtr lParam)
+    {
+        try
+        {
+            SendMessageTimeout(hwnd, WM_GETOBJECT, objId, lParam, SMTO_ABORTIFHUNG, 200, out _);
+        }
+        catch (Exception)
+        {
+            // 唤醒失败不影响主流程：读不到就退回按键缓冲
         }
     }
 
