@@ -57,7 +57,7 @@
 
 ## 使用
 
-下载 Releases 中的 `步骤记录器-中文版.exe`（单文件自包含，无需预装 .NET），双击运行后屏幕底部出现悬浮工具栏。
+在 [Releases](https://github.com/xenomoprph/openstep/releases) 下载最新的 `StepsRecorder-zh-CN-*.exe`（即中文版的单文件程序，无需预装 .NET），双击运行后屏幕底部出现悬浮工具栏。
 
 | 位置 | 作用 |
 |---|---|
