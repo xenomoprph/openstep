@@ -81,11 +81,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private DateTimeOffset _idleFieldTextAt = DateTimeOffset.MinValue;
     private bool _idlePollInFlight;
 
+    /// <summary>本段输入的"段前基线"是否真的读到了。没读到就不做 diff（会切掉前半句）。</summary>
+    private bool _baselineTrusted;
+
     /// <summary>打字过程中"偷偷看"到的输入框文字：Chromium 一旦失焦就读不到了，只能边打边记。</summary>
     private string? _observedFieldText;
 
-    /// <summary>本段输入期间"最短的一次"框内文字（通常是刚开打、还没上屏时）。没有基线时拿它当段前文本。</summary>
-    private string? _minObservedFieldText;
     private bool _fieldObserveInFlight;
     private readonly DispatcherTimer _fieldObserverTimer;
     private readonly DispatcherTimer _idleFieldTimer;
@@ -1300,12 +1301,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _typingBuffer.Clear();
             _typingScreenshotTaken = false;
             _observedFieldText = null;
-            _minObservedFieldText = null;
             // 段前文本优先级：刚刚空闲时读到的框内文字 > 点进来时读到的基线 > 现读一次
             var idleFresh = (DateTimeOffset.Now - _idleFieldTextAt).TotalSeconds < 6;
             _typingBeforeText = idleFresh
                 ? _idleFieldText ?? string.Empty
                 : _fieldBaselineText;
+            _baselineTrusted = _typingBeforeText is not null;
             _typingBeforeRead = _typingBeforeText is not null ? null : CaptureBeforeTextAsync();
             _fieldObserverTimer.Start();
         }
@@ -1557,7 +1558,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         // 段前基线优先（点进来/空闲时读到的），没有才用"段开始时那次异步读取"的快照；
         // 异步读若还没完成就不再等——封口要快，不能让回车/热键卡住。
-        string? before = _typingBeforeText ?? _minObservedFieldText;
+        string? before = _typingBeforeText;
         if (before is null && _typingBeforeRead is { IsCompleted: true })
         {
             try
@@ -1587,6 +1588,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             var retryRead = await ReadFocusedTextAsync(1200).ConfigureAwait(true);
             var retry = retryRead.IsField ? retryRead.Text : _observedFieldText;
             diff = TypedTextDiff.ExtractInserted(before, retry) ?? diff;
+        }
+
+        // 基线没读到就别做 diff：否则会把"已经打上去的前半句"当成段前内容切掉
+        // （实测：长句只记到「狂魔」两个字）。
+        if (!_baselineTrusted
+            && !string.IsNullOrEmpty(after)
+            && ContainsNonAscii(after)
+            && !ContainsNonAscii(buffer)
+            && !TypedTextDiff.IsPlaceholder(after))
+        {
+            LogTyped("基线不可靠 → 以框内全文为准");
+            return after.Trim();
         }
 
         if (!string.IsNullOrEmpty(diff) && (buffer.Length == 0 || ContainsNonAscii(diff)))
@@ -1800,10 +1813,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (read.IsField && read.Text is not null)
             {
                 _observedFieldText = read.Text;
-                if (_minObservedFieldText is null || read.Text.Length < _minObservedFieldText.Length)
-                {
-                    _minObservedFieldText = read.Text;
-                }
             }
         }
         finally
