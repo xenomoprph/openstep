@@ -78,10 +78,12 @@ public sealed class StepTitleGenerator
             var typed = step.InputText?.Trim();
             if (!string.IsNullOrEmpty(typed))
             {
-                // 键位口径统一为「输入 X」：一次输入是一段话，不再拆成「按下 3」。
+                // 键位口径统一为「输入文本 “X”」：一次输入是一段话，不再拆成「按下 3」。
+                // 用「输入文本」而不是「输入」，是为了和「按下 Enter」这类纯按键区分开——
+                // 后者没有内容，前者有具体文字，动名词分开读不容易混淆。
                 var preview = typed.Length <= 80 ? typed : typed[..80] + "…";
                 preview = preview.Replace("\r", " ").Replace("\n", " ");
-                return new StepTitleResult($"输入 “{preview}”", "输入文本内容");
+                return new StepTitleResult($"输入文本 “{preview}”", "输入文本内容");
             }
 
             if (step.IsSensitiveInput)
@@ -92,7 +94,7 @@ public sealed class StepTitleGenerator
             var target = Clean(step.InputTargetName);
             if (!string.IsNullOrWhiteSpace(target))
             {
-                return new StepTitleResult($"在“{target}”输入框中输入", "已命名的输入框");
+                return new StepTitleResult($"在“{target}”输入框中输入文本", "已命名的输入框");
             }
 
             if (!string.IsNullOrWhiteSpace(step.WindowTitle))

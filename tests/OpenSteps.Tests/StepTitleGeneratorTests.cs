@@ -83,8 +83,8 @@ public sealed class StepTitleGeneratorTests
             KeyboardInputDetected = true
         };
 
-        // 口径：输入框里一律写「输入 X」，不写「按下 3」——一次输入是一段话，不拆成逐键
-        Assert.Equal("输入 “333”", _generator.Generate(step));
+        // 口径：输入框里一律写「输入文本 X」，不写「按下 3」——一次输入是一段话，不拆成逐键
+        Assert.Equal("输入文本 “333”", _generator.Generate(step));
     }
 
     [Fact]
@@ -98,7 +98,7 @@ public sealed class StepTitleGeneratorTests
 
         var title = _generator.Generate(step);
 
-        Assert.StartsWith("输入 “", title);
+        Assert.StartsWith("输入文本 “", title);
         Assert.EndsWith("…”", title);
         Assert.True(title.Length < 100, $"标题应当截断，实际 {title.Length} 字");
     }
@@ -112,7 +112,7 @@ public sealed class StepTitleGeneratorTests
             InputText = "第一行\n第二行"
         };
 
-        Assert.Equal("输入 “第一行 第二行”", _generator.Generate(step));
+        Assert.Equal("输入文本 “第一行 第二行”", _generator.Generate(step));
     }
 
     [Fact]
@@ -126,7 +126,7 @@ public sealed class StepTitleGeneratorTests
             IsSensitiveInput = true
         };
 
-        Assert.Equal("输入 “p@ss”", _generator.Generate(step));
+        Assert.Equal("输入文本 “p@ss”", _generator.Generate(step));
     }
 
     [Fact]
@@ -140,7 +140,7 @@ public sealed class StepTitleGeneratorTests
             KeyCount = 12
         };
 
-        Assert.Equal("在“Search”输入框中输入", _generator.Generate(step));
+        Assert.Equal("在“Search”输入框中输入文本", _generator.Generate(step));
     }
 
     [Fact]

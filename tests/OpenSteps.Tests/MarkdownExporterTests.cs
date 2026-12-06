@@ -31,7 +31,7 @@ public sealed class MarkdownExporterTests
         session.Steps.Add(new RecordedStep
         {
             ActionType = StepActionType.TextEntry,
-            GeneratedTitle = "输入 “这是一段…”",
+            GeneratedTitle = "输入文本 “这是一段…”",
             InputText = "这是一段完整的输入内容"
         });
 

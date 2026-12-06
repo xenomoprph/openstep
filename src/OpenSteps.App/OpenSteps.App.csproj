@@ -20,9 +20,9 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>Assets\OpenSteps.ico</ApplicationIcon>
-    <Version>0.8.4</Version>
-    <AssemblyVersion>0.8.4.0</AssemblyVersion>
-    <FileVersion>0.8.4.0</FileVersion>
+    <Version>0.8.5</Version>
+    <AssemblyVersion>0.8.5.0</AssemblyVersion>
+    <FileVersion>0.8.5.0</FileVersion>
     <Product>步骤记录器</Product>
     <AssemblyTitle>步骤记录器</AssemblyTitle>
     <Description>步骤记录器：录制操作步骤并生成操作指南</Description>
