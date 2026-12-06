@@ -11,3 +11,6 @@ publish/
 
 # 发布产物（单文件 exe / 调试符号，不入源码库）
 publish-single/
+
+# 代码图谱索引（CMM 本地缓存，430KB 二进制；重建代价低，不入库）
+.codebase-memory/
