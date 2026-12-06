@@ -71,8 +71,9 @@ public sealed class TaskExportTests
         Assert.Contains("## 第 2 步：按下 Enter", markdown);
         Assert.DoesNotContain("由步骤记录器生成", markdown);
         Assert.Contains("怎么看这份文档", markdown);
-        // 没有任务时不出现"二级标题是任务"这条说明
+        // 没有任务时不出现"二级标题是任务"这条说明，但其余看图提示照旧
         Assert.DoesNotContain("每个二级标题是一个任务", markdown);
+        Assert.Contains("🔴 截图中的红圈", markdown);
     }
 
     [Fact]
@@ -83,8 +84,9 @@ public sealed class TaskExportTests
         var markdown = new MarkdownBuilder().BuildMarkdown(session);
 
         Assert.Contains("每个二级标题是一个任务", markdown);
-        Assert.Contains("🔴 红圈", markdown);
-        Assert.Contains("🔵 蓝圈", markdown);
+        Assert.Contains("结合步骤记录与截图内容进行分析", markdown);
+        Assert.Contains("🔴 截图中的红圈", markdown);
+        Assert.Contains("🔵 截图中的蓝圈", markdown);
     }
 
     [Fact]
