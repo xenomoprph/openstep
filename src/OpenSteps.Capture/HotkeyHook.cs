@@ -28,6 +28,19 @@ public sealed class HotkeyHook : IDisposable
     /// <summary>当前要监听的快捷键文本，例如 F9、Ctrl+Alt+R。为空则停用。</summary>
     public string Hotkey { get; set; } = string.Empty;
 
+    /// <summary>
+    /// 录制期间要"独占"的键（虚拟键码）。设了它、且 <see cref="InterceptGate"/> 为真时，
+    /// 这个键的**每一次**按下都会被吞掉，不区分修饰键、也不放过长按产生的重复按键。
+    /// 用途：反引号（键帽「·」）既是注释功能键又是可打印字符，漏一次就会在目标程序里留下一个字符。
+    /// </summary>
+    public int? InterceptVirtualKey { get; set; }
+
+    /// <summary>
+    /// 是否处于"需要独占该键"的状态（例如：录制中、且没在写注释/没在改键）。
+    /// 未设置时视为常开。
+    /// </summary>
+    public Func<bool>? InterceptGate { get; set; }
+
     public bool IsRunning => _hookHandle != IntPtr.Zero;
 
     public void Start()
@@ -75,27 +88,49 @@ public sealed class HotkeyHook : IDisposable
                     // 释放时从按下集合移除，下一次按下才算新的一次按键。
                     _pressedKeys.Remove(data.VkCode);
                 }
-                else if (isDown && !string.IsNullOrWhiteSpace(Hotkey))
+                else if (isDown)
                 {
-                    // 按住键时系统会持续发 WM_KEYDOWN，用集合去重：
-                    // 只有在没记录过按下的情况下才当作一次新按键。
-                    if (!_pressedKeys.Add(data.VkCode))
+                    var vk = (int)data.VkCode;
+
+                    // ── 录制期的「独占键」优先于一切组合键判断 ──
+                    // 旧实现只在 BuildCombo 完全等于 Hotkey 时才吞键，于是两种情形漏字符：
+                    // ① 长按产生的重复 WM_KEYDOWN 走了去重分支 ⇒ 放行；
+                    // ② 伴随 Shift 等修饰键（输入法切换后的常见状态）时组合串变成 "Shift+`" ⇒ 不匹配。
+                    // 现在按**虚拟键码**判断：只要在录制中、且是那个键，一律吞掉，重复按键也吞；
+                    // 但只在该键是"可打印字符"时启用（功能键不会泄漏字符，没必要改变其原有行为）。
+                    if (ShouldIntercept(vk, InterceptVirtualKey, InterceptGate?.Invoke() ?? true))
                     {
-                        return NativeMethods.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+                        // 长按时只触发一次注释框，避免连续弹出。
+                        if (_pressedKeys.Add((uint)vk))
+                        {
+                            HotkeyPressed?.Invoke(this, KeyName(vk));
+                        }
+
+                        return (IntPtr)1;
                     }
 
-                    var pressed = BuildCombo((int)data.VkCode);
-                    // 只匹配完整的组合键：按下时修饰键已经在栈里，
-                    // 因此 F9 单独按就是 "F9"，Ctrl+R 则是 "Ctrl+R"。
-                    if (string.Equals(pressed, Hotkey, StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrWhiteSpace(Hotkey))
                     {
-                        HotkeyPressed?.Invoke(this, pressed);
-
-                        // 可打印字符当热键（例如 ` 注释键）必须"吞掉"这一次按键，
-                        // 否则热键触发了、目标程序里还会多打出一个字符。
-                        if (IsPrintableKey((int)data.VkCode))
+                        // 按住键时系统会持续发 WM_KEYDOWN，用集合去重：
+                        // 只有在没记录过按下的情况下才当作一次新按键。
+                        if (!_pressedKeys.Add(data.VkCode))
                         {
-                            return (IntPtr)1;
+                            return NativeMethods.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+                        }
+
+                        var pressed = BuildCombo(vk);
+                        // 只匹配完整的组合键：按下时修饰键已经在栈里，
+                        // 因此 F9 单独按就是 "F9"，Ctrl+R 则是 "Ctrl+R"。
+                        if (string.Equals(pressed, Hotkey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            HotkeyPressed?.Invoke(this, pressed);
+
+                            // 可打印字符当热键（例如 ` 注释键）必须"吞掉"这一次按键，
+                            // 否则热键触发了、目标程序里还会多打出一个字符。
+                            if (IsPrintableKey(vk))
+                            {
+                                return (IntPtr)1;
+                            }
                         }
                     }
                 }
@@ -254,6 +289,19 @@ public sealed class HotkeyHook : IDisposable
             or >= 0x60 and <= 0x6F
             or >= 0xBA and <= 0xC0
             or >= 0xDB and <= 0xDE;
+    }
+
+    /// <summary>
+    /// 录制期「独占键」判据：只拦**可打印字符**键（它们才会在目标程序里留下字符）；
+    /// 功能键不拦——按 F8 之类本来就不产字符，改变其行为属于多余的副作用。
+    /// 判定只看虚拟键码，因此不受 Shift/输入法状态影响。
+    /// </summary>
+    public static bool ShouldIntercept(int vkCode, int? interceptVirtualKey, bool gateOpen)
+    {
+        return gateOpen
+            && interceptVirtualKey is { } target
+            && target == vkCode
+            && IsPrintableKey(vkCode);
     }
 
     /// <summary>主动读取当前按下的键，供界面上"点一下再按键"的捕获流程使用。</summary>

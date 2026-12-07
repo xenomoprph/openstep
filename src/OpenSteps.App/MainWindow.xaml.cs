@@ -1248,6 +1248,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
         }
 
+        // 开关类按键（开录热键 / 注释键）不该入册，**必须在 Text 分支之前拦**：
+        // 可打印字符当热键时，钩子给过来的是 Text 事件（KeyName 是 "Text"，不是 "`"），
+        // 靠 IsHotkeyEvent 比字符串永远匹配不上 ⇒ 反引号会被当成"输入了一个字符"记进缓冲。
+        // 这里按虚拟键码判定，与用户的键盘布局/输入法状态无关。
+        if (IsHotkeyVirtualKey(input))
+        {
+            return;
+        }
+
         if (input.Kind == KeyboardInputKind.Text)
         {
             AddTextKeyToPendingStep(input);
@@ -1345,6 +1354,29 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         return !string.IsNullOrWhiteSpace(hotkey)
             && (string.Equals(input.KeyName, hotkey, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(input.ShortcutName, hotkey, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// 这个按键是不是"本程序自己的开关键"（开录热键 / 注释键），按虚拟键码判断。
+    /// 为什么需要它：可打印字符当热键时，钩子上报的是 Text 事件，KeyName 只有 "Text"，
+    /// 用 <see cref="IsHotkeyEvent"/> 比字符串永远拦不住 ⇒ 反引号会被当成输入内容记进步骤。
+    /// </summary>
+    private bool IsHotkeyVirtualKey(KeyboardInputEventArgs input)
+    {
+        if (input.VkCode <= 0)
+        {
+            return false;
+        }
+
+        var note = string.IsNullOrWhiteSpace(_settings.NoteHotkey) ? "`" : _settings.NoteHotkey.Trim();
+        var noteVk = HotkeyHook.ParseVirtualKey(note);
+        if (noteVk is not null && input.VkCode == noteVk)
+        {
+            return true;
+        }
+
+        var mainVk = HotkeyHook.ParseVirtualKey(_settings.Hotkey);
+        return mainVk is not null && input.VkCode == mainVk;
     }
 
     private RecordedStep CreateOrUpdateTextEntryStep()
@@ -1832,7 +1864,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         var combo = string.IsNullOrWhiteSpace(_settings.NoteHotkey) ? "`" : _settings.NoteHotkey.Trim();
         try
         {
-            _noteHotkeyHook = new HotkeyHook { Hotkey = combo };
+            _noteHotkeyHook = new HotkeyHook
+            {
+                Hotkey = combo,
+                // 可打印字符当注释键时（默认的反引号 `，键帽常印「·」），录制期间直接"独占"它：
+                // 按虚拟键码吞掉每一次按下，不区分修饰键、也不放过长按重复——
+                // 否则目标程序里会时不时多出一个 ` 或 ·（用户实测反馈的漏字）。
+                InterceptVirtualKey = HotkeyHook.ParseVirtualKey(combo),
+            };
+
+            // 只在"正在录制、且没在写注释、也没在改键"时独占；
+            // 写注释时暂停录制（_isPaused），用户要在注释框里正常打反引号，不能被吞。
+            _noteHotkeyHook.InterceptGate = () => _isRecording && !_isPaused && _noteWindow is null && !_capturingHotkey;
             _noteHotkeyHook.HotkeyPressed += NoteHotkey_HotkeyPressed;
             _noteHotkeyHook.Start();
         }
