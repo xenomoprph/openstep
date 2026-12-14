@@ -307,26 +307,41 @@
                                             </StackPanel>
 
                                             <!--
-                                                任务名编辑：双击数字徽章后出现在这里（不在 34px 小圆里编辑——那里放不下）。
-                                                Enter / 点别处＝保存，Esc＝放弃。只有"正在编辑的那一步"才会显示。
+                                                任务名：**常驻显示**（v0.8.8）。原来只在"双击进入编辑"时出现，
+                                                提交后就 Collapsed ⇒ 用户看不到自己刚起的名字，也得多点一次才知道叫什么。
+                                                现在起：有名字就一直显示（只读外观＝纯文字，点击即进入编辑）；
+                                                没名字且没在编辑时仍隐藏，避免每张起点卡片都挂个空框。
                                             -->
                                             <TextBox Grid.Column="1"
                                                      Tag="TaskTitleEditor"
                                                      Text="{Binding TaskTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                      KeyDown="TaskTitleEditor_KeyDown"
                                                      LostKeyboardFocus="TaskTitleEditor_LostKeyboardFocus"
+                                                     PreviewMouseLeftButtonDown="TaskTitleEditor_PreviewMouseLeftButtonDown"
                                                      Margin="16,0,16,0"
                                                      Padding="10,5"
                                                      FontSize="14"
                                                      FontWeight="SemiBold"
                                                      VerticalAlignment="Center"
-                                                     ToolTip="给这段任务起个名字；Enter 保存，Esc 放弃">
+                                                     ToolTip="给这段任务起个名字；Enter 或点别处保存，Esc 放弃">
                                                 <TextBox.Style>
                                                     <Style TargetType="TextBox">
                                                         <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Setter Property="IsReadOnly" Value="True" />
+                                                        <Setter Property="BorderThickness" Value="0" />
+                                                        <Setter Property="Background" Value="Transparent" />
+                                                        <Setter Property="Cursor" Value="IBeam" />
                                                         <Style.Triggers>
+                                                            <!-- 基础态：有名字就常驻显示（只读，看起来就是一段文字） -->
+                                                            <DataTrigger Binding="{Binding HasTaskTitle}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                            <!-- 编辑态：放在后面 ⇒ 同时满足时以它为准（可编辑 + 显示输入框边框） -->
                                                             <DataTrigger Binding="{Binding IsTaskTitleEditing}" Value="True">
                                                                 <Setter Property="Visibility" Value="Visible" />
+                                                                <Setter Property="IsReadOnly" Value="False" />
+                                                                <Setter Property="BorderThickness" Value="1" />
+                                                                <Setter Property="Background" Value="{DynamicResource SubtleSurfaceBrush}" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>

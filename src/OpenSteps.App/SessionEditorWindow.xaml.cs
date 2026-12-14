@@ -362,6 +362,21 @@ public partial class SessionEditorWindow : Window
         CommitTaskTitleEdit(step, keepEdit: true);
     }
 
+    /// <summary>
+    /// 任务名常驻显示后，它平时是**只读**的（看起来就是一段文字）；
+    /// 单击它即进入编辑——和文档标题一致的"点一下就能改"。
+    /// </summary>
+    private void TaskTitleEditor_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not RecordedStep step || step.IsTaskTitleEditing)
+        {
+            return;
+        }
+
+        BeginTaskTitleEdit(step);
+        e.Handled = true;
+    }
+
     private void CommitTaskTitleEdit(RecordedStep step, bool keepEdit)
     {
         if (_committingTaskTitle)
@@ -530,20 +545,63 @@ public partial class SessionEditorWindow : Window
     }
 
     /// <summary>
-    /// 点击标题框之外的任何地方 → 结束标题编辑（失焦即触发保存）。
-    /// WPF 里点空白区域不会自动移走键盘焦点，所以必须显式处理。
+    /// 点击视图里任何"非输入区"→ 结束当前文本编辑并保存。
+    ///
+    /// 为什么必须显式处理：WPF 里点空白区域**不会**把键盘焦点移走，文本框会一直保持焦点，
+    /// 于是编辑态永远结束不了（实测：点卡片空白、点列表背景全都没反应，只能去点另一个输入框"逃出来"）。
+    /// 会话标题原来单独做了这件事，这里统一成"任何输入框都适用"。
     /// </summary>
     private void Window_PreviewMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (!SessionTitleBox.IsKeyboardFocusWithin)
+        var focused = System.Windows.Input.Keyboard.FocusedElement as System.Windows.DependencyObject;
+
+        // ① 点在某个输入框内部：焦点交给 WPF 自己转移；只把"任务名编辑态"顺手收尾。
+        var targetBox = FindAncestorTextBox(e.OriginalSource as System.Windows.DependencyObject);
+        if (targetBox is not null)
         {
+            if (!ReferenceEquals(targetBox, focused) && _editingTaskStep is not null)
+            {
+                CommitTaskTitleEdit(_editingTaskStep, keepEdit: true);
+            }
             return;
         }
-        if (e.OriginalSource is System.Windows.DependencyObject src && IsWithin(src, SessionTitleBox))
+
+        // ② 点在输入区之外（卡片空白、图片、列表背景、按钮…）：清焦点
+        //    ⇒ 触发 LostFocus / LostKeyboardFocus ⇒ 各输入框按自己的规矩保存并退出编辑态。
+        if (focused is not null)
         {
-            return;   // 点在标题框内部：继续编辑
+            System.Windows.Input.Keyboard.ClearFocus();
         }
-        System.Windows.Input.Keyboard.ClearFocus();   // 触发 LostFocus → 保存
+    }
+
+    /// <summary>从点击命中元素向上找最近的输入框（找不到＝点在非输入区）。</summary>
+    private static System.Windows.Controls.TextBox? FindAncestorTextBox(System.Windows.DependencyObject? node)
+    {
+        while (node is not null)
+        {
+            if (node is System.Windows.Controls.TextBox box)
+            {
+                return box;
+            }
+            node = VisualTreeSafe.GetParentSafe(node);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 是否有文本编辑正在进行（任务名编辑态，或任何输入框持有键盘焦点）。
+    /// 用途：编辑期间**禁止**图片悬浮预览——否则鼠标一移到缩略图上就弹出查看器，把编辑流程打断。
+    /// </summary>
+    private bool IsTextEditingActive()
+    {
+        if (_editingTaskStep is not null)
+        {
+            return true;
+        }
+
+        return System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.TextBox box
+            && box.IsKeyboardFocusWithin
+            && IsWithin(box, this);
     }
 
     private static bool IsWithin(System.Windows.DependencyObject? node, System.Windows.DependencyObject ancestor)
@@ -599,6 +657,15 @@ public partial class SessionEditorWindow : Window
     {
         // 第一段：查看器开着时只认窗口状态，鼠标判定一律暂停。
         if (ScreenshotViewerWindow.IsOpen)
+        {
+            _hoverCandidate = null;
+            _hoverArmed = false;
+            return;
+        }
+
+        // 编辑态让路：只要正在改标题/描述/注释/任务名，就不弹图片预览。
+        // 否则用户刚点进输入框，鼠标无意扫过缩略图 → 查看器盖上来 → 输入焦点没了，编辑被打断。
+        if (IsTextEditingActive())
         {
             _hoverCandidate = null;
             _hoverArmed = false;

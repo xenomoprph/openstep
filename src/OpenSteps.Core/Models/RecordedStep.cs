@@ -171,6 +171,14 @@ public sealed class RecordedStep
     [JsonIgnore]
     public bool IsTaskTitleEditing { get; set; }
 
+    /// <summary>
+    /// 视图用：这一步是否已有任务名（纯界面态，**不入库**）。
+    /// 用途：任务名从"只在编辑时出现"改成**常驻显示**后，靠它决定要不要占那一行——
+    /// 没名字且没在编辑时仍然隐藏，避免每张任务起点卡片都挂一个空输入框。
+    /// </summary>
+    [JsonIgnore]
+    public bool HasTaskTitle => !string.IsNullOrWhiteSpace(TaskTitle);
+
     public string? CaptureError { get; set; }
 
     public bool ScreenshotCaptured { get; set; }
